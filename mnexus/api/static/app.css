@@ -15,6 +15,12 @@
  * The severity colours stay consistent across themes — red is red.
  */
 
+/* Sync UA chrome (scrollbars, form controls, canvas) with the active theme.
+   9 of 11 themes are dark; two light ones override below. */
+:root { color-scheme: dark; }
+:root[data-theme="chaos-feed"],
+:root[data-theme="catppuccin-latte"] { color-scheme: light; }
+
 :root,
 :root[data-theme="nexus"] {
     /* Backgrounds */

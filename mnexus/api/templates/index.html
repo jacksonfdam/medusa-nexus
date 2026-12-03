@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
   <title>🔱 MEDUSA::NEXUS</title>
   <link
     rel="icon"
@@ -10,12 +11,17 @@
   />
   <link href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/app.css?v=__ASSET_VERSION__" />
-  <!-- Apply the saved theme before paint to avoid a flash of the default. -->
+  <!-- Apply the saved theme before paint to avoid a flash of the default.
+       Keep <meta name="color-scheme"> in sync so UA chrome (scrollbars,
+       form controls) picks the right scheme before CSS loads. -->
   <script>
     (function () {
+        var LIGHT = { "chaos-feed": 1, "catppuccin-latte": 1 };
         try {
             var t = localStorage.getItem("nexus.theme") || "nexus";
             document.documentElement.setAttribute("data-theme", t);
+            var m = document.querySelector('meta[name="color-scheme"]');
+            if (m) m.content = LIGHT[t] ? "light" : "dark";
         } catch (e) { /* localStorage blocked → stick with default */ }
     })();
   </script>
