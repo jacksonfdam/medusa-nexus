@@ -601,7 +601,7 @@ async function mount_adb() {
     const renderLog = (rows) => {
         const body = $("#adb-log-body");
         if (!rows.length) { body.innerHTML = `<div class="muted small" style="padding:12px">no commands yet — every adb call we make shows up here</div>`; return; }
-        body.innerHTML = rows.slice().reverse().map((e) => {
+        body.innerHTML = rows.toReversed().map((e) => {
             const ok = e.exit === 0 || e.exit === "running";
             const time = (e.ts || "").split("T")[1]?.slice(0, 8) || "";
             return `
