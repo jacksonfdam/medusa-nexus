@@ -493,7 +493,7 @@ function tabsClose(key) {
 function renderTabStrip() {
     const strip = $("#tab-strip");
     if (!strip) return;
-    if (!TAB_STATE.list.length) { strip.innerHTML = ""; strip.classList.remove("has-tabs"); return; }
+    if (!TAB_STATE.list.length) { strip.replaceChildren(); strip.classList.remove("has-tabs"); return; }
     strip.classList.add("has-tabs");
     const chips = TAB_STATE.list.map((t) => {
         const active = t.key === TAB_STATE.activeKey;

@@ -67,7 +67,7 @@ async function mount_project_dynamic(ctx) {
                         </label>`).join("")
                       + (filtered.length > 30 ? `<div class="muted small">+${filtered.length - 30} more — narrow with filter</div>` : "")
                     : `<div class="muted small">no recipes match</div>`;
-                recipesPanel.innerHTML = "";
+                recipesPanel.replaceChildren();
                 if (filterRow) recipesPanel.appendChild(filterRow);
                 else {
                     // Rebuild the filter row — happens after the first render.
@@ -120,7 +120,7 @@ async function mount_project_dynamic(ctx) {
     };
     const replaceLog = (lines) => {
         if (!consoleEl) return;
-        consoleEl.innerHTML = "";
+        consoleEl.replaceChildren();
         (lines || []).forEach((l) => renderLogLine(l));
         if (!lines || !lines.length) consoleEl.innerHTML = `<span class="muted">no events</span>`;
     };

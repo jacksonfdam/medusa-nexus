@@ -543,7 +543,7 @@ function mount_terminal() {
     writeLine("[NEXUS] terminal armed · type `help` for commands", "nexus");
     const COMMANDS = {
         help: () => { writeLine("commands: doctor · device · settings · projects · health · clear · about"); },
-        clear: () => { out.innerHTML = ""; },
+        clear: () => { out.replaceChildren(); },
         doctor: async () => { const j = await getJSON("/v1/doctor").catch(() => []); j.forEach((r) => writeLine(`${r.installed ? "● OK  " : "● MISS"}  ${(r.name || "?").padEnd(10)} ${r.version || ""}`, r.installed ? "" : "crit")); },
         device: async () => { const j = await getJSON("/v1/device/info").catch(() => null); writeLine(JSON.stringify(j, null, 2)); },
         settings: async () => { const j = await getJSON("/v1/settings").catch(() => null); writeLine(JSON.stringify(j, null, 2)); },
@@ -561,7 +561,7 @@ function mount_terminal() {
         if (!fn) writeLine(`unknown command: ${cmd}`, "crit");
         else { try { await fn(); } catch (err) { writeLine(`error: ${err.message}`, "crit"); } }
     });
-    $("#term-clear").addEventListener("click", () => { out.innerHTML = ""; });
+    $("#term-clear").addEventListener("click", () => { out.replaceChildren(); });
 }
 
 /* SCREEN 29 — Empty + Error States Catalog */

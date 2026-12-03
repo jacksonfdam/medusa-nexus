@@ -70,7 +70,7 @@ function mount_device_shell() {
             } catch (err) { writeLine(`fetch failed: ${err.message}`, "crit"); }
         }
     });
-    $("#sh-clear").addEventListener("click", () => { out.innerHTML = ""; });
+    $("#sh-clear").addEventListener("click", () => { out.replaceChildren(); });
     inp.focus();
 }
 

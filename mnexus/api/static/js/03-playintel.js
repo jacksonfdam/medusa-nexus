@@ -149,7 +149,7 @@ async function mount_play_scan() {
         }
         btn.disabled = true;
         wrap.style.display = "none";
-        out.innerHTML = "";
+        out.replaceChildren();
         try {
             const data = await runPlayScan(mode, pkgName, probes.checked, accountSelect.value, status);
             if (!data) return;  // status was already set by the request path

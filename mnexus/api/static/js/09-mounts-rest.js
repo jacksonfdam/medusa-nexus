@@ -25,7 +25,7 @@ async function mount_recipes() {
               <code>scripts/setup.sh</code>) — the recursive scan picks them up.
             </div>
           </div>`;
-        catStrip.innerHTML = "";
+        catStrip.replaceChildren();
         if (countEl) countEl.textContent = "0 recipes";
         return;
     }
