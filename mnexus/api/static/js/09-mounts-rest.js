@@ -382,11 +382,7 @@ async function mount_report(ctx) {
               <div class="muted small">§ 03 · BUSINESS IMPACT · § 04 · REGULATORY EXPOSURE · § 05 · ROADMAP — generated on export</div>`;
         } else if (activeTemplate === "owasp-matrix") {
             // MASVS compliance grid: every finding bucketed by MASVS control.
-            const byMasvs = {};
-            findings.forEach((f) => {
-                const key = f.masvs || "uncategorized";
-                (byMasvs[key] ||= []).push(f);
-            });
+            const byMasvs = Object.groupBy(findings, (f) => f.masvs || "uncategorized");
             const rows = Object.entries(byMasvs).sort(([a], [b]) => a.localeCompare(b));
             body = `
               <div class="panel-head" style="background:transparent;border:0;padding:0;color:var(--magenta)">§ 01 · OWASP MASVS MATRIX</div>
