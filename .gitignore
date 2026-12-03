@@ -89,3 +89,5 @@ design/_tmp/
 *.pencil.lock
 
 # Keep committed design exports under design/screens and design/system
+.vercel
+.env*
