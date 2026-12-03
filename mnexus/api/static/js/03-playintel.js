@@ -133,7 +133,13 @@ async function mount_play_scan() {
         }
     } catch (_) { /* best-effort */ }
 
-    pkg.addEventListener("keydown", (e) => { if (e.key === "Enter") btn.click(); });
+    // Guard the Enter shortcut against IME composition — a CJK composition's
+    // confirming Enter would otherwise fire the scan mid-word.
+    pkg.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        btn.click();
+    });
 
     btn.addEventListener("click", async () => {
         const pkgName = (pkg.value || "").trim();

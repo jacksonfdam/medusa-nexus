@@ -176,7 +176,12 @@ function mount_device_files() {
 
     $("#fm-go").addEventListener("click", () => load(pathInp.value || "/sdcard"));
     $("#fm-up").addEventListener("click", () => load(parentDir(pathInp.value || "/")));
-    pathInp.addEventListener("keydown", (e) => { if (e.key === "Enter") load(pathInp.value || "/sdcard"); });
+    // Guard the Enter shortcut against IME composition — see 03-playintel.js.
+    pathInp.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        load(pathInp.value || "/sdcard");
+    });
     $("#fm-upload").addEventListener("change", async (e) => {
         const f = e.target.files?.[0];
         if (!f) return;
