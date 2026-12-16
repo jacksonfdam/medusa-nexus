@@ -15,6 +15,8 @@ import os
 import posixpath
 import re
 import tempfile
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Literal
 
@@ -22,6 +24,13 @@ from mnexus.engines.ghidra_export import NativeExport, export_from_dict, export_
 
 _PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+# A decompiled export can reach tens of MB; agents walk it function by function, so
+# re-reading and re-parsing the file on every call is wasteful. Keep a few parsed
+# exports in memory, keyed by file identity so a rewrite invalidates the entry.
+MEMO_MAX = 4
+_MEMO: OrderedDict[tuple[str, int, int, int], NativeExport] = OrderedDict()
+_MEMO_LOCK = threading.Lock()
 
 
 def safe_lib_path(lib: str) -> str:
@@ -48,9 +57,26 @@ def load_export(workspace: Path, project_id: str, lib: str) -> NativeExport | No
     """The cached export, or None when absent, corrupt or from an incompatible schema."""
     path = cache_path(workspace, project_id, lib)
     try:
-        return export_from_dict(json.loads(path.read_text(encoding="utf-8")))
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size, st.st_ino)
+    with _MEMO_LOCK:
+        hit = _MEMO.get(key)
+        if hit is not None:
+            _MEMO.move_to_end(key)
+            return hit
+    try:
+        export = export_from_dict(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError, TypeError):
         return None
+    with _MEMO_LOCK:
+        for stale in [k for k in _MEMO if k[0] == key[0]]:
+            del _MEMO[stale]
+        _MEMO[key] = export
+        while len(_MEMO) > MEMO_MAX:
+            _MEMO.popitem(last=False)
+    return export
 
 
 def save_export(workspace: Path, project_id: str, lib: str, export: NativeExport) -> None:

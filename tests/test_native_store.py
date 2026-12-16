@@ -86,3 +86,39 @@ def test_schema_mismatch_cache_reads_as_none(tmp_path: Path) -> None:
 def test_lock_for_same_key_is_same_lock() -> None:
     assert lock_for("P", "l") is lock_for("P", "l")
     assert lock_for("P", "l") is not lock_for("P", "m")
+
+
+def test_load_export_is_memoised_until_the_file_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mnexus.intelligence import native_store
+
+    parses: list[int] = []
+    real = native_store.export_from_dict
+
+    def counting(d):  # type: ignore[no-untyped-def]
+        parses.append(1)
+        return real(d)
+
+    monkeypatch.setattr(native_store, "export_from_dict", counting)
+    save_export(tmp_path, "PRJ-1", "lib/a/x.so", EXPORT)
+    assert load_export(tmp_path, "PRJ-1", "lib/a/x.so") == EXPORT
+    assert load_export(tmp_path, "PRJ-1", "lib/a/x.so") == EXPORT
+    assert len(parses) == 1  # second read came from memory
+
+    bigger = NativeExport(
+        lib="lib/a/x.so", ghidra_version="12.2", functions=EXPORT.functions * 3,
+        strings=(), imports=("g",),
+    )
+    save_export(tmp_path, "PRJ-1", "lib/a/x.so", bigger)
+    assert load_export(tmp_path, "PRJ-1", "lib/a/x.so") == bigger
+    assert len(parses) == 2  # changed file invalidated the memo
+
+
+def test_memo_is_bounded(tmp_path: Path) -> None:
+    from mnexus.intelligence import native_store
+
+    for i in range(native_store.MEMO_MAX + 5):
+        save_export(tmp_path, "PRJ-1", f"lib/a/x{i}.so", EXPORT)
+        load_export(tmp_path, "PRJ-1", f"lib/a/x{i}.so")
+    assert len(native_store._MEMO) <= native_store.MEMO_MAX
