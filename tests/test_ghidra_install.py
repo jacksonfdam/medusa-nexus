@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,33 @@ async def test_health_check_ready_with_java_25(
     status = await GhidraEngine(NexusConfig(ghidra_path=install)).health_check()
     assert status.installed is True
     assert status.version == "12.2"
+
+
+async def test_java_major_timeout_kills_the_process(tmp_path: Path) -> None:
+    import contextlib
+    import os
+    import signal
+
+    from mnexus.engines.ghidra_install import java_major
+
+    pidfile = tmp_path / "java.pid"
+    fake = tmp_path / "fakejava"
+    fake.write_text(f"#!/bin/sh\necho $$ > {pidfile}\nexec sleep 300\n")
+    fake.chmod(0o755)
+    pid = 0
+    try:
+        assert await java_major(str(fake), timeout_s=1.5) is None
+        pid = int(pidfile.read_text())
+        gone = False
+        for _ in range(60):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                gone = True
+                break
+            await asyncio.sleep(0.05)
+        assert gone, "hung java -version was left running"
+    finally:
+        if pid:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)

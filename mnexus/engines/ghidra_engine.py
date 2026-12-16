@@ -21,7 +21,12 @@ from pathlib import Path
 
 from mnexus.engines.base import AnalysisContext, BaseEngine, EngineStatus
 from mnexus.engines.ghidra_export import NativeExport, parse_export
-from mnexus.engines.ghidra_install import GHIDRA_MIN_JAVA, ghidra_version, java_major
+from mnexus.engines.ghidra_install import (
+    GHIDRA_MIN_JAVA,
+    ghidra_version,
+    java_major,
+    kill_process_group,
+)
 from mnexus.models.attack_surface import CryptoOperation
 from mnexus.models.finding import Finding, FindingCategory, Severity
 
@@ -421,15 +426,15 @@ class GhidraEngine(BaseEngine):
         ]
 
     async def _run_headless(self, cmd: list[str]) -> int:
-        """Run analyzeHeadless, return its exit code. Cancellation (timeout) kills the process."""
+        """Run analyzeHeadless, return its exit code. Cancellation (timeout) kills the whole process group."""
         proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,  # own process group, so the JVM grandchild dies with the wrapper
         )
         try:
             return await proc.wait()
         except asyncio.CancelledError:
-            proc.kill()
-            await proc.wait()
+            await kill_process_group(proc)
             raise
 
     async def decompile_native_lib(

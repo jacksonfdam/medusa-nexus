@@ -165,3 +165,40 @@ async def test_decompile_requires_healthy_ghidra(binary: Path, tmp_path: Path) -
         await GhidraEngine(NexusConfig(ghidra_path=None)).decompile_native_lib(
             binary, lib_name="x", work_dir=tmp_path
         )
+
+
+async def test_run_headless_cancel_kills_the_whole_process_group(
+    engine: GhidraEngine, tmp_path: Path
+) -> None:
+    """analyzeHeadless is a shell wrapper; the JVM is a grandchild and must die with it."""
+    import contextlib
+    import os
+    import signal
+
+    pidfile = tmp_path / "grandchild.pid"
+    cmd = ["sh", "-c", f"sleep 300 & echo $! > {pidfile}; wait"]
+    task = asyncio.create_task(engine._run_headless(cmd))
+    pid = 0
+    try:
+        for _ in range(100):
+            if pidfile.exists() and pidfile.read_text().strip():
+                pid = int(pidfile.read_text())
+                break
+            await asyncio.sleep(0.05)
+        assert pid, "grandchild never started"
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        gone = False
+        for _ in range(60):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                gone = True
+                break
+            await asyncio.sleep(0.05)
+        assert gone, "grandchild survived the cancel (orphaned JVM)"
+    finally:
+        if pid:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
