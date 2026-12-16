@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 
 from mnexus.engines.base import AnalysisContext, BaseEngine, EngineStatus
+from mnexus.engines.ghidra_install import GHIDRA_MIN_JAVA, ghidra_version, java_major
 from mnexus.models.attack_surface import CryptoOperation
 from mnexus.models.finding import Finding, FindingCategory, Severity
 
@@ -99,10 +100,21 @@ class GhidraEngine(BaseEngine):
                 path=str(self.config.ghidra_path),
                 message="analyzeHeadless not found under support/. Broken install?",
             )
+        version = ghidra_version(self.config.ghidra_path)
+        java = await java_major()
+        if java is None or java < GHIDRA_MIN_JAVA:
+            found = f"java {java}" if java is not None else "no java"
+            return EngineStatus(
+                name=self.name,
+                installed=False,
+                version=version,
+                path=str(self.config.ghidra_path),
+                message=f"ghidra {version or '?'} needs JDK {GHIDRA_MIN_JAVA}+ — found {found}. Install a newer JDK.",
+            )
         return EngineStatus(
             name=self.name,
             installed=True,
-            version="headless",
+            version=version or "unknown",
             path=str(self.config.ghidra_path),
             message="ready to dissect native blobs",
         )
