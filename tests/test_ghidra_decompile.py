@@ -1,0 +1,167 @@
+"""GhidraEngine.decompile_native_lib — command shape, parsing, cleanup, gating.
+
+No real Ghidra here: `_run_headless` is patched to play the post-script.
+The real run is covered by the gated test in test_ghidra_integration.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from mnexus.config import NexusConfig
+from mnexus.engines import ghidra_engine
+from mnexus.engines.ghidra_engine import GhidraEngine, GhidraRunError
+
+RAW = {
+    "lib": "libx.so",
+    "ghidra_version": "12.2",
+    "functions": [
+        {"name": "Java_com_a_B_enc", "address": "00101000", "decompiled": "void f(){}",
+         "callers": [], "callees": ["AES_encrypt"]},
+    ],
+    "strings": [],
+    "imports": ["AES_encrypt"],
+}
+
+
+def _install(root: Path) -> Path:
+    (root / "Ghidra").mkdir(parents=True)
+    (root / "Ghidra" / "application.properties").write_text("application.version=12.2\n")
+    (root / "support").mkdir()
+    (root / "support" / "analyzeHeadless").write_text("#!/bin/sh\n")
+    return root
+
+
+@pytest.fixture
+def engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GhidraEngine:
+    async def java25(java_bin: str = "java") -> int:
+        return 25
+
+    monkeypatch.setattr(ghidra_engine, "java_major", java25)
+    return GhidraEngine(NexusConfig(ghidra_path=_install(tmp_path / "ghidra")))
+
+
+@pytest.fixture
+def binary(tmp_path: Path) -> Path:
+    b = tmp_path / "bin" / "libx.so"
+    b.parent.mkdir()
+    b.write_bytes(b"\x7fELF" + b"\x00" * 60)
+    return b
+
+
+def _out_json(cmd: list[str]) -> Path:
+    # -postScript <script> <out_json>
+    return Path(cmd[cmd.index("-postScript") + 2])
+
+
+def test_build_headless_command_shape(engine: GhidraEngine, tmp_path: Path) -> None:
+    out = tmp_path / "o.json"
+    cmd = engine.build_headless_command(Path("/b/libx.so"), tmp_path / "p", out)
+    assert cmd[0].endswith("support/analyzeHeadless")
+    assert "-import" in cmd
+    assert "/b/libx.so" in cmd
+    assert "-postScript" in cmd
+    assert "-deleteProject" in cmd
+    assert _out_json(cmd) == out
+    assert Path(cmd[cmd.index("-postScript") + 1]).name == "export_native.py"
+
+
+async def test_decompile_parses_script_output(
+    engine: GhidraEngine, binary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_run(cmd: list[str]) -> int:
+        _out_json(cmd).write_text(json.dumps(RAW))
+        return 0
+
+    monkeypatch.setattr(engine, "_run_headless", fake_run)
+    work = tmp_path / "work"
+    work.mkdir()
+    export = await engine.decompile_native_lib(binary, lib_name="lib/arm64-v8a/libx.so", work_dir=work)
+    assert export.lib == "lib/arm64-v8a/libx.so"  # caller's zip path wins over the program name
+    assert export.functions
+    assert export.functions[0].name == "Java_com_a_B_enc"
+    assert list(work.iterdir()) == []  # temp project cleaned on success too
+
+
+async def test_decompile_timeout_cleans_up_and_raises(
+    engine: GhidraEngine, binary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow(cmd: list[str]) -> int:
+        _out_json(cmd).parent.mkdir(parents=True, exist_ok=True)
+        _out_json(cmd).write_text("{half")  # partial output must not leak
+        await asyncio.sleep(5)
+        return 0
+
+    monkeypatch.setattr(engine, "_run_headless", slow)
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(GhidraRunError, match="timed out"):
+        await engine.decompile_native_lib(binary, lib_name="x", work_dir=work, timeout_s=0.05)
+    assert list(work.iterdir()) == []
+
+
+async def test_decompile_nonzero_exit_raises_and_cleans(
+    engine: GhidraEngine, binary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def boom(cmd: list[str]) -> int:
+        return 3
+
+    monkeypatch.setattr(engine, "_run_headless", boom)
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(GhidraRunError, match="exited 3"):
+        await engine.decompile_native_lib(binary, lib_name="x", work_dir=work)
+    assert list(work.iterdir()) == []
+
+
+async def test_decompile_missing_export_json_raises(
+    engine: GhidraEngine, binary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def silent(cmd: list[str]) -> int:
+        return 0
+
+    monkeypatch.setattr(engine, "_run_headless", silent)
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(GhidraRunError, match="no export"):
+        await engine.decompile_native_lib(binary, lib_name="x", work_dir=work)
+
+
+async def test_decompile_invalid_export_json_raises(
+    engine: GhidraEngine, binary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def junk(cmd: list[str]) -> int:
+        _out_json(cmd).write_text('{"lib": "x"}')
+        return 0
+
+    monkeypatch.setattr(engine, "_run_headless", junk)
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(GhidraRunError, match="invalid export"):
+        await engine.decompile_native_lib(binary, lib_name="x", work_dir=work)
+
+
+async def test_decompile_stripped_binary_returns_empty_export_with_note(
+    engine: GhidraEngine, binary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def stripped(cmd: list[str]) -> int:
+        _out_json(cmd).write_text(json.dumps(dict(RAW, functions=[])))
+        return 0
+
+    monkeypatch.setattr(engine, "_run_headless", stripped)
+    work = tmp_path / "work"
+    work.mkdir()
+    export = await engine.decompile_native_lib(binary, lib_name="x", work_dir=work)
+    assert export.functions == ()
+    assert export.note
+
+
+async def test_decompile_requires_healthy_ghidra(binary: Path, tmp_path: Path) -> None:
+    with pytest.raises(GhidraRunError, match="not ready"):
+        await GhidraEngine(NexusConfig(ghidra_path=None)).decompile_native_lib(
+            binary, lib_name="x", work_dir=tmp_path
+        )

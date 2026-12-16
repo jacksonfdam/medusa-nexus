@@ -37,12 +37,12 @@ def test_parse_export_roundtrip() -> None:
 
 
 def test_parse_export_rejects_missing_key() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="missing key"):
         parse_export({"lib": "x"})
 
 
 def test_parse_export_rejects_wrong_type() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="wrong type"):
         parse_export(dict(RAW, functions="not-a-list"))
 
 

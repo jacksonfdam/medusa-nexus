@@ -48,6 +48,6 @@ async def java_major(java_bin: str = "java") -> int | None:
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         )
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
-    except (OSError, asyncio.TimeoutError):
+    except (OSError, TimeoutError):
         return None
     return parse_java_major(out.decode("utf-8", errors="replace"))

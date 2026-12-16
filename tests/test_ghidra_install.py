@@ -42,7 +42,7 @@ def test_ghidra_version_missing_file_is_none(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "text,major",
+    ("text", "major"),
     [
         ('openjdk version "25.0.4" 2026-07-21 LTS', 25),
         ('openjdk version "17.0.9" 2023-10-17', 17),
@@ -66,7 +66,8 @@ async def test_health_check_reports_real_version_and_old_java(
     status = await GhidraEngine(NexusConfig(ghidra_path=install)).health_check()
     assert status.installed is False
     assert status.version == "12.2"
-    assert "java" in status.message.lower() and "25" in status.message
+    assert "java" in status.message.lower()
+    assert "25" in status.message
 
 
 async def test_health_check_ready_with_java_25(
