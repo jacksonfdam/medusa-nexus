@@ -82,3 +82,9 @@ def test_truncated_export_survives_cache_roundtrip_unchanged() -> None:
     funcs = [dict(RAW["functions"][0], decompiled="y" * (MAX_DECOMPILED_CHARS + 10))]
     e = parse_export(dict(RAW, functions=funcs))
     assert export_from_dict(export_to_dict(e)) == e
+
+
+def test_script_note_is_kept_in_the_export() -> None:
+    e = parse_export(dict(RAW, note="stopped after 120 functions (time budget)"))
+    assert "time budget" in e.note
+    assert "stopped after 120 functions" in export_from_dict(export_to_dict(e)).note

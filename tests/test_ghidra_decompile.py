@@ -67,7 +67,8 @@ def test_build_headless_command_shape(engine: GhidraEngine, tmp_path: Path) -> N
     assert "-postScript" in cmd
     assert "-deleteProject" in cmd
     assert _out_json(cmd) == out
-    assert Path(cmd[cmd.index("-postScript") + 1]).name == "export_native.py"
+    assert Path(cmd[cmd.index("-postScript") + 1]).name == "ExportNative.java"
+    assert "-analysisTimeoutPerFile" in cmd
 
 
 async def test_decompile_parses_script_output(
@@ -202,3 +203,37 @@ async def test_run_headless_cancel_kills_the_whole_process_group(
         if pid:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
+
+
+def test_build_headless_command_passes_script_budget(engine: GhidraEngine, tmp_path: Path) -> None:
+    cmd = engine.build_headless_command(Path("/b/libx.so"), tmp_path / "p", tmp_path / "o.json", budget_s=123)
+    i = cmd.index("-postScript")
+    assert cmd[i + 3] == "123"
+
+
+async def test_decompile_gives_script_a_budget_below_the_hard_timeout(
+    engine: GhidraEngine, binary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[list[str]] = []
+
+    async def fake_run(cmd: list[str]) -> int:
+        seen.append(cmd)
+        _out_json(cmd).write_text(json.dumps(RAW))
+        return 0
+
+    monkeypatch.setattr(engine, "_run_headless", fake_run)
+    work = tmp_path / "work"
+    work.mkdir()
+    await engine.decompile_native_lib(binary, lib_name="x", work_dir=work, timeout_s=600)
+    budget = int(seen[0][seen[0].index("-postScript") + 3])
+    assert 0 < budget < 600
+
+
+def test_export_script_is_java_and_stays_in_sync_with_parser_caps() -> None:
+    from mnexus.engines.ghidra_export import MAX_FUNCTIONS
+
+    scripts = Path(ghidra_engine.__file__).parent / "ghidra_scripts"
+    src = (scripts / "ExportNative.java").read_text()
+    assert "public class ExportNative extends GhidraScript" in src
+    assert f"MAX_FUNCTIONS = {MAX_FUNCTIONS}" in src
+    assert not (scripts / "export_native.py").exists()

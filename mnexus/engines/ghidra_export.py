@@ -69,6 +69,9 @@ def _build(raw: dict[str, Any], *, cap: bool) -> NativeExport:
     imports = _strs(_need(raw, "imports", list), "imports")
 
     notes: list[str] = []
+    script_note = raw.get("note") if isinstance(raw, dict) else None
+    if isinstance(script_note, str) and script_note:
+        notes.append(script_note)
     if cap and len(raw_funcs) > MAX_FUNCTIONS:
         notes.append(f"truncated to {MAX_FUNCTIONS} of {len(raw_funcs)} functions")
         raw_funcs = raw_funcs[:MAX_FUNCTIONS]

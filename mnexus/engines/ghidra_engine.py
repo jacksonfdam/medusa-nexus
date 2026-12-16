@@ -77,7 +77,8 @@ def _binary_format(blob: bytes) -> str:
     return "unknown"
 
 
-_EXPORT_SCRIPT = Path(__file__).parent / "ghidra_scripts" / "export_native.py"
+_EXPORT_SCRIPT = Path(__file__).parent / "ghidra_scripts" / "ExportNative.java"
+_ANALYSIS_TIMEOUT_PER_FILE_S = 600
 
 
 class GhidraRunError(RuntimeError):
@@ -413,15 +414,22 @@ class GhidraEngine(BaseEngine):
             "crypto_operations": [c.model_dump(mode="json") if hasattr(c, "model_dump") else dict(c.__dict__) for c in crypto_ops],
         }
 
-    def build_headless_command(self, binary: Path, project_dir: Path, out_json: Path) -> list[str]:
-        """analyzeHeadless argv: import one binary, analyse, run the export script, drop the project."""
+    def build_headless_command(
+        self, binary: Path, project_dir: Path, out_json: Path, budget_s: int = 510
+    ) -> list[str]:
+        """analyzeHeadless argv: import one binary, analyse, run the export script, drop the project.
+
+        ``budget_s`` is the script's own wall-clock budget; past it the script writes a
+        partial export with a note instead of being killed with nothing to show.
+        """
         assert self.config.ghidra_path is not None  # callers gate on health_check
         return [
             str(self.config.ghidra_path / "support" / "analyzeHeadless"),
             str(project_dir), "mnexus",
             "-import", str(binary),
+            "-analysisTimeoutPerFile", str(_ANALYSIS_TIMEOUT_PER_FILE_S),
             "-scriptPath", str(_EXPORT_SCRIPT.parent),
-            "-postScript", str(_EXPORT_SCRIPT), str(out_json),
+            "-postScript", str(_EXPORT_SCRIPT), str(out_json), str(budget_s),
             "-deleteProject",
         ]
 
@@ -454,7 +462,9 @@ class GhidraEngine(BaseEngine):
         project_dir = run_dir / "proj"
         project_dir.mkdir(parents=True)
         try:
-            cmd = self.build_headless_command(binary, project_dir, out_json)
+            # Leave headroom under the hard timeout so a slow binary yields a partial export.
+            budget_s = max(10, int(timeout_s * 0.85))
+            cmd = self.build_headless_command(binary, project_dir, out_json, budget_s=budget_s)
             try:
                 rc = await asyncio.wait_for(self._run_headless(cmd), timeout=timeout_s)
             except TimeoutError as exc:
