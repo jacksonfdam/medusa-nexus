@@ -24,20 +24,20 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-async def test_real_headless_run_on_system_library(tmp_path: Path) -> None:
+async def test_real_headless_run_on_a_real_binary(tmp_path: Path) -> None:
     engine = GhidraEngine(NexusConfig(ghidra_path=Path(GHIDRA or "")))
     status = await engine.health_check()
     assert status.installed, status.message
-    target = next(
-        (Path(p) for p in ("/usr/lib/libz.dylib", "/usr/lib/x86_64-linux-gnu/libz.so.1", "/lib/libz.so.1")
-         if Path(p).exists()),
-        None,
-    )
+    # Real files that exist on disk on both macOS and Linux (system dylibs live only in the
+    # dyld shared cache on modern macOS, so they are no good here). Override with a binary
+    # that has a non-ASCII string to also exercise the UTF-8 path.
+    candidates = [os.environ.get("MNEXUS_GHIDRA_TEST_BINARY", ""), "/bin/ls", "/usr/bin/true"]
+    target = next((Path(p) for p in candidates if p and Path(p).is_file()), None)
     if target is None:
-        pytest.skip("no system libz to decompile")
+        pytest.skip("no test binary found; set MNEXUS_GHIDRA_TEST_BINARY")
     work = tmp_path / "work"
     work.mkdir()
-    export = await engine.decompile_native_lib(target, lib_name="libz", work_dir=work, timeout_s=900)
+    export = await engine.decompile_native_lib(target, lib_name="testbin", work_dir=work, timeout_s=900)
     assert export.ghidra_version.startswith("12.")
     assert export.functions
     assert list(work.iterdir()) == []

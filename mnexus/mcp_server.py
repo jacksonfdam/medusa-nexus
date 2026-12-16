@@ -516,6 +516,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "project_id": {"type": "string"},
                 "lib":        {"type": "string", "description": "zip-internal path, e.g. lib/arm64-v8a/libtarget.so"},
+                "timeout_s":  {"type": "integer", "description": "hard cap in seconds (30-3600, default 600); huge libraries may need more. Past ~85% of it the export is returned partial, with a note."},
             },
             "required": ["project_id", "lib"],
         },
@@ -736,9 +737,13 @@ def _handle_analyze_native_lib(args: dict[str, Any]) -> dict[str, Any]:
 
 def _handle_decompile_native(args: dict[str, Any]) -> dict[str, Any]:
     pid = urllib.parse.quote(args["project_id"])
-    qs = "?" + urllib.parse.urlencode({"lib": args["lib"]})
-    # Ghidra headless on a big .so can run for minutes — outlast the engine's own 600 s cap.
-    status, body = _api("POST", f"/v1/projects/{pid}/native/decompile{qs}", timeout=900.0)
+    params: dict[str, Any] = {"lib": args["lib"]}
+    if args.get("timeout_s"):
+        params["timeout_s"] = args["timeout_s"]
+    qs = "?" + urllib.parse.urlencode(params)
+    # Ghidra headless on a big .so can run for minutes — outlast the engine's own cap.
+    http_timeout = float(args.get("timeout_s") or 600) + 120.0
+    status, body = _api("POST", f"/v1/projects/{pid}/native/decompile{qs}", timeout=http_timeout)
     return {"status": status, "native": body}
 
 

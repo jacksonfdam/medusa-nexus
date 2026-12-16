@@ -190,3 +190,63 @@ def test_concurrent_decompiles_share_one_run(client, fake_ghidra) -> None:
         t.join()
     assert results == [200, 200, 200]
     assert fake_ghidra == [LIB]
+
+
+def _thread_probe(monkeypatch: pytest.MonkeyPatch, name: str) -> list[str]:
+    """Wrap an api_main function so it records the thread it runs on."""
+    from mnexus.api import main as api_main
+
+    seen: list[str] = []
+    real = getattr(api_main, name)
+
+    def wrapped(*a, **kw):  # type: ignore[no-untyped-def]
+        import threading
+
+        seen.append(threading.current_thread().name)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(api_main, name, wrapped)
+    return seen
+
+
+def test_cache_reads_run_off_the_event_loop(client, fake_ghidra, monkeypatch: pytest.MonkeyPatch) -> None:
+    c, pid = client
+    c.post(f"/v1/projects/{pid}/native/decompile", params={"lib": LIB})
+    seen = _thread_probe(monkeypatch, "load_export")
+    c.get(f"/v1/projects/{pid}/native/function", params={"lib": LIB, "name": "helper"})
+    c.get(f"/v1/projects/{pid}/native/search", params={"lib": LIB, "q": "aes"})
+    assert len(seen) == 2
+    assert all(n.startswith("asyncio_") for n in seen), seen
+
+
+def test_decompile_cache_write_and_archive_read_run_off_the_event_loop(
+    client, fake_ghidra, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c, pid = client
+    saves = _thread_probe(monkeypatch, "save_export")
+    reads = _thread_probe(monkeypatch, "_read_archive_member")
+    c.post(f"/v1/projects/{pid}/native/decompile", params={"lib": LIB})
+    assert saves
+    assert all(n.startswith("asyncio_") for n in saves), saves
+    assert reads
+    assert all(n.startswith("asyncio_") for n in reads), reads
+
+
+def test_decompile_timeout_is_configurable_and_bounded(client, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[float] = []
+
+    async def capture(self, binary, *, lib_name, work_dir, timeout_s=600):  # type: ignore[no-untyped-def]
+        seen.append(timeout_s)
+        return _export_for(lib_name)
+
+    monkeypatch.setattr(GhidraEngine, "decompile_native_lib", capture)
+    c, pid = client
+    assert c.post(f"/v1/projects/{pid}/native/decompile", params={"lib": LIB}).status_code == 200
+    assert seen == [600]
+    assert c.post(
+        f"/v1/projects/{pid}/native/decompile", params={"lib": "lib/armeabi-v7a/libx.so", "timeout_s": 900}
+    ).status_code == 200
+    assert seen == [600, 900]
+    assert c.post(
+        f"/v1/projects/{pid}/native/decompile", params={"lib": LIB, "timeout_s": 5}
+    ).status_code == 422

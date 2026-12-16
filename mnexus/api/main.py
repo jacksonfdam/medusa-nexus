@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -3901,11 +3901,14 @@ def _native_hint(project_id: str, lib: str) -> str:
 
 
 @app.post("/v1/projects/{project_id}/native/decompile")
-async def project_native_decompile(project_id: str, lib: str) -> dict[str, Any]:
+async def project_native_decompile(
+    project_id: str, lib: str, timeout_s: int = Query(600, ge=30, le=3600)
+) -> dict[str, Any]:
     """Decompile ONE native binary through Ghidra headless — lazy, cached, one run per binary.
 
     400 bad ``lib`` · 404 unknown project/binary · 503 Ghidra not ready ·
-    504 Ghidra timed out · 502 any other Ghidra failure. A cached export is
+    504 Ghidra timed out · 502 any other Ghidra failure. ``timeout_s`` (30–3600, default 600)
+    is the hard cap; the script stops itself at ~85% of it and returns a partial export. A cached export is
     reused; concurrent callers for the same binary share a single run.
     """
     import tempfile
@@ -3919,9 +3922,9 @@ async def project_native_decompile(project_id: str, lib: str) -> dict[str, Any]:
     workspace = nexus.config.workspace
 
     async with lock_for(p.id, lib):
-        export = load_export(workspace, p.id, lib)
+        export = await asyncio.to_thread(load_export, workspace, p.id, lib)
         if export is None:
-            blob = _read_archive_member(p, lib)
+            blob = await asyncio.to_thread(_read_archive_member, p, lib)
             work_dir = workspace / p.id / "ghidra" / "work"
             work_dir.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(suffix=Path(lib).suffix, delete=True) as tf:
@@ -3929,13 +3932,13 @@ async def project_native_decompile(project_id: str, lib: str) -> dict[str, Any]:
                 tf.flush()
                 try:
                     export = await ghidra.decompile_native_lib(  # type: ignore[attr-defined]
-                        Path(tf.name), lib_name=lib, work_dir=work_dir
+                        Path(tf.name), lib_name=lib, work_dir=work_dir, timeout_s=timeout_s
                     )
                 except GhidraRunError as exc:
                     msg = str(exc)
                     code = 503 if "not ready" in msg else 504 if "timed out" in msg else 502
                     raise HTTPException(code, msg) from exc
-            save_export(workspace, p.id, lib, export)
+            await asyncio.to_thread(save_export, workspace, p.id, lib, export)
 
     return {
         "state": "ready", "project_id": p.id, "lib": lib,
@@ -3950,7 +3953,7 @@ async def project_native_function(project_id: str, lib: str, name: str) -> dict[
     p = _require_project(project_id)
     lib = _checked_lib(lib)
     nexus: MedusaNexus = app.state.nexus
-    export = load_export(nexus.config.workspace, p.id, lib)
+    export = await asyncio.to_thread(load_export, nexus.config.workspace, p.id, lib)
     if export is None:
         return {"state": "none", "lib": lib, "hint": _native_hint(p.id, lib)}
     for f in export.functions:
@@ -3971,7 +3974,7 @@ async def project_native_search(project_id: str, lib: str, q: str, limit: int = 
     p = _require_project(project_id)
     lib = _checked_lib(lib)
     nexus: MedusaNexus = app.state.nexus
-    export = load_export(nexus.config.workspace, p.id, lib)
+    export = await asyncio.to_thread(load_export, nexus.config.workspace, p.id, lib)
     if export is None:
         return {"state": "none", "lib": lib, "hits": [], "hint": _native_hint(p.id, lib)}
     hits = search_functions(export, q, limit=max(1, min(limit, 200)))

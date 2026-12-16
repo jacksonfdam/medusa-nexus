@@ -495,3 +495,9 @@ def test_decompile_native_refused_when_not_allowlisted(api_recorder, monkeypatch
     monkeypatch.setattr(mcp_server, "_allowed_tool_names", lambda: {"get_native_function"})
     res = _call("decompile_native", {"project_id": "PRJ-1", "lib": "lib/a/x.so"})
     assert res["error"]["code"] == -32601
+
+
+def test_decompile_native_forwards_optional_timeout(api_recorder) -> None:
+    calls, _ = api_recorder
+    _call("decompile_native", {"project_id": "PRJ-1", "lib": "lib/a/x.so", "timeout_s": 900})
+    assert calls[-1]["path"] == "/v1/projects/PRJ-1/native/decompile?lib=lib%2Fa%2Fx.so&timeout_s=900"
