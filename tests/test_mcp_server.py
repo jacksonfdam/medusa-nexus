@@ -456,3 +456,42 @@ def test_api_base_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_api_base_defaults_to_localhost(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MNEXUS_API_BASE", raising=False)
     assert mcp_server._api_base() == "http://127.0.0.1:8765"
+
+
+# ─── native decompilation tools ────────────────────────────────────────
+
+
+def test_native_tools_are_listed(api_recorder) -> None:
+    names = {t["name"] for t in mcp_server.TOOLS}
+    assert {"decompile_native", "get_native_function", "search_native"} <= names
+
+
+def test_get_native_function_forwards_lib_and_name(api_recorder) -> None:
+    calls, _ = api_recorder
+    _call("get_native_function", {"project_id": "PRJ-1", "lib": "lib/a/x.so", "name": "f"})
+    assert calls[-1]["method"] == "GET"
+    assert calls[-1]["path"] == "/v1/projects/PRJ-1/native/function?lib=lib%2Fa%2Fx.so&name=f"
+
+
+def test_search_native_forwards_query_and_optional_limit(api_recorder) -> None:
+    calls, _ = api_recorder
+    _call("search_native", {"project_id": "PRJ-1", "lib": "lib/a/x.so", "query": "aes", "limit": 5})
+    assert calls[-1]["method"] == "GET"
+    assert calls[-1]["path"] == "/v1/projects/PRJ-1/native/search?lib=lib%2Fa%2Fx.so&q=aes&limit=5"
+    _call("search_native", {"project_id": "PRJ-1", "lib": "lib/a/x.so", "query": "aes"})
+    assert "limit" not in calls[-1]["path"]
+
+
+def test_decompile_native_posts_and_wraps_body(api_recorder) -> None:
+    calls, response = api_recorder
+    response["body"] = {"state": "ready", "functions": 2}
+    res = _call("decompile_native", {"project_id": "PRJ-1", "lib": "lib/a/x.so"})
+    assert calls[-1]["method"] == "POST"
+    assert calls[-1]["path"] == "/v1/projects/PRJ-1/native/decompile?lib=lib%2Fa%2Fx.so"
+    assert json.loads(res["result"]["content"][0]["text"])["native"]["state"] == "ready"
+
+
+def test_decompile_native_refused_when_not_allowlisted(api_recorder, monkeypatch) -> None:
+    monkeypatch.setattr(mcp_server, "_allowed_tool_names", lambda: {"get_native_function"})
+    res = _call("decompile_native", {"project_id": "PRJ-1", "lib": "lib/a/x.so"})
+    assert res["error"]["code"] == -32601

@@ -148,6 +148,7 @@ def _help(state: ReplState, args: list[str]) -> None:
         ("/decompile [jadx|apktool]", "Materialise the decompiled source tree on disk (needed before /source + /classes)."),
         ("/source <fqcn>",   "Print one decompiled class by fully-qualified name (--smali for the apktool tree)."),
         ("/classes [keyword]", "List/filter decompiled classes by fqcn (--smali for the apktool tree)."),
+        ("/native decompile|fn|find <lib> …", "Ghidra-decompile one native binary on demand, read a function, or search it."),
         ("/mcp [verb]",      "MCP control plane · status · tools · enable · disable · allow/block <tool|all> · setup <agent>."),
         ("/attack [plan|show|run]", "Proactive exploitation: build PoCs (plan), print them (show), fire the adb subset (run --go)."),
         ("/attribute",       "Re-tag findings with SDK / first-party owners (LibraryAttributionAudit back-fill)."),
@@ -1640,6 +1641,73 @@ def _classes(state: ReplState, args: list[str]) -> None:
         console.print(f"[dim]…+{len(rows) - 60} more (narrow with a keyword or --max)[/dim]")
 
 
+def _native(state: ReplState, args: list[str]) -> None:
+    """`/native decompile <lib> | fn <lib> <name> | find <lib> <query>` [--project <id>].
+
+    Lazy Ghidra headless over ONE native binary (``lib`` = zip-internal path such
+    as ``lib/arm64-v8a/libtarget.so``). ``decompile`` runs and caches the export,
+    ``fn`` prints one function's pseudocode, ``find`` searches names and bodies.
+    """
+    usage = ("[red]usage:[/red] /native decompile <lib> | fn <lib> <name> | find <lib> <query> "
+             "[--project <id>]")
+    project_id = state.active_project_id
+    pos: list[str] = []
+    it = iter(args)
+    for tok in it:
+        if tok == "--project":
+            project_id = next(it, "") or project_id
+        else:
+            pos.append(tok)
+    sub = pos[0] if pos else ""
+    need = {"decompile": 2, "fn": 3, "find": 3}.get(sub)
+    if need is None or len(pos) < need or sub in ("-h", "--help"):
+        console.print(usage)
+        return
+    if not project_id:
+        console.print("[red]no active project.[/red] /use <id> or pass --project.")
+        return
+    if not _require_server(state):
+        return
+
+    import urllib.parse
+    lib = pos[1]
+    if sub == "decompile":
+        qs = urllib.parse.urlencode({"lib": lib})
+        status, body = _api_request(state, "POST", f"/v1/projects/{project_id}/native/decompile?{qs}")
+    elif sub == "fn":
+        qs = urllib.parse.urlencode({"lib": lib, "name": pos[2]})
+        status, body = _api_request(state, "GET", f"/v1/projects/{project_id}/native/function?{qs}")
+    else:
+        qs = urllib.parse.urlencode({"lib": lib, "q": pos[2]})
+        status, body = _api_request(state, "GET", f"/v1/projects/{project_id}/native/search?{qs}")
+    if status != 200 or not isinstance(body, dict):
+        detail = body.get("detail", body) if isinstance(body, dict) else body
+        console.print(f"[red]native {sub} failed[/red] [{status}] {str(detail)[:200]}")
+        return
+    if body.get("state") == "none":
+        console.print(f"[yellow]not decompiled yet[/yellow] — run [cyan]/native decompile {lib}[/cyan]")
+        return
+    if sub == "decompile":
+        console.print(f"[green]decompiled[/green] [cyan]{lib}[/cyan] — [bold]{body.get('functions', 0)}[/bold] "
+                      f"functions, [bold]{body.get('strings', 0)}[/bold] strings")
+        if body.get("note"):
+            console.print(f"[dim]{body['note']}[/dim]")
+    elif sub == "fn":
+        from rich.syntax import Syntax
+        fn = body.get("function", {})
+        console.print(f"[cyan]{fn.get('name')}[/cyan]  [dim]{fn.get('address')}[/dim]  "
+                      f"[dim]callees: {', '.join(fn.get('callees', [])[:8])}[/dim]")
+        console.print(Syntax(fn.get("decompiled", ""), "c", line_numbers=True, theme="ansi_dark"))
+    else:
+        hits = body.get("hits", [])
+        if not hits:
+            console.print(f"[dim]no functions match[/dim] [cyan]{pos[2]}[/cyan]")
+            return
+        console.print(f"[cyan]{len(hits)}[/cyan] function(s)")
+        for h in hits[:60]:
+            console.print(f"  [white]{h.get('name')}[/white]  [dim]{h.get('address')}[/dim]")
+
+
 # ─── /mcp — MCP control plane ─────────────────────────────────────────
 
 def _mcp(state: ReplState, args: list[str]) -> None:
@@ -2264,6 +2332,7 @@ SLASH_COMMANDS = {
     "decompile": _decompile,
     "source":    _source,
     "classes":   _classes,
+    "native":    _native,
     "mcp":       _mcp,
     "attack":    _attack,
     "attribute": _attribute,

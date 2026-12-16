@@ -13,7 +13,7 @@ import pytest
 from mnexus import cli
 
 
-@pytest.mark.parametrize("name", ["decompile", "source", "classes"])
+@pytest.mark.parametrize("name", ["decompile", "source", "classes", "native"])
 def test_command_resolves(name: str) -> None:
     resolved = cli._resolve_slash(name)
     assert resolved is not None
@@ -21,7 +21,7 @@ def test_command_resolves(name: str) -> None:
     assert resolved[1] is cli.SLASH_COMMANDS[name]
 
 
-@pytest.mark.parametrize("cmd", ["/decompile", "/source", "/classes"])
+@pytest.mark.parametrize("cmd", ["/decompile", "/source", "/classes", "/native"])
 def test_command_listed_in_help(cmd: str) -> None:
     # The help table is built inside _help; scan the source rows instead of
     # rendering. Cheap contract: every wired command is discoverable.
@@ -72,6 +72,28 @@ def test_classes_lists(repl: _Recorder) -> None:
     method, path = repl.calls[-1]
     assert method == "GET"
     assert "/v1/projects/PRJ-1/classes?q=auth&fmt=java" in path
+
+
+def test_native_decompile_posts_lib(repl: _Recorder) -> None:
+    cli._native(repl, ["decompile", "lib/a/x.so"])  # type: ignore[arg-type]
+    assert repl.calls[-1] == ("POST", "/v1/projects/PRJ-1/native/decompile?lib=lib%2Fa%2Fx.so")
+
+
+def test_native_fn_gets_function(repl: _Recorder) -> None:
+    cli._native(repl, ["fn", "lib/a/x.so", "Java_com_a_B_enc"])  # type: ignore[arg-type]
+    assert repl.calls[-1] == (
+        "GET", "/v1/projects/PRJ-1/native/function?lib=lib%2Fa%2Fx.so&name=Java_com_a_B_enc"
+    )
+
+
+def test_native_find_searches(repl: _Recorder) -> None:
+    cli._native(repl, ["find", "lib/a/x.so", "aes"])  # type: ignore[arg-type]
+    assert repl.calls[-1] == ("GET", "/v1/projects/PRJ-1/native/search?lib=lib%2Fa%2Fx.so&q=aes")
+
+
+def test_native_without_args_prints_usage_and_calls_nothing(repl: _Recorder) -> None:
+    cli._native(repl, [])  # type: ignore[arg-type]
+    assert repl.calls == []
 
 
 # ─── /mcp control plane ─────────────────────────────────────────────────
