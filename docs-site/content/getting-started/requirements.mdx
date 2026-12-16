@@ -33,7 +33,7 @@ the versions we test against in CI; the installer pins the floor.
 | ---- | ------------- | --- |
 | **Python** | 3.10+ | `mnexus` itself + the engines. 3.13 is the test target. |
 | **Node.js** | 18.17+ | Only needed if you build the docs site locally. |
-| **Java JRE/JDK** | 17+ | jadx + Ghidra need it. Bundled OpenJDK is fine. |
+| **Java JRE/JDK** | 17+ (25+ for Ghidra 12.2) | jadx runs on 17+; Ghidra 12.2 refuses to start below JDK 25. Bundled OpenJDK is fine. |
 | **Docker Desktop / Engine** | 24+ | For [MobSF](#mobsf) and [Moxy](/integrations/moxy). Skip if you pass `--minimal`. |
 | **adb** | platform-tools 34+ | The glue. Bundled with `--minimal` install. |
 | **frida** | 16.x | Static + dynamic engines. The installer pulls the latest matching `frida-server` for your device's arch. |

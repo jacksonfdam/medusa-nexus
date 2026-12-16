@@ -153,7 +153,8 @@ existing project id. Override with `force=true` on the
 | `apktool` errors with "Could not decode arsc file" | Modern AAPT2 compact resources. The orchestrator falls back to filename heuristics; findings still land. |
 | `jadx` runs forever | Heavy ProGuard'd APK. Pass `--no-jadx` (CLI flag coming) or let it run — it's not blocking the rest of the pipeline. |
 | Zero secrets found | The detector defaults to conservative patterns. Look in `mnexus/playintel/secret_detector.py` to tune. |
-| Native tab empty | No `lib/*/`, or the `.so` was packed. Ghidra still tries — check `ghidra_engine` logs in the workspace. |
+| Native tab empty | No `lib/*/`, or the `.so` was packed. The string scanner still runs; for pseudocode run `/native decompile <lib>` (needs Ghidra 12.2 + JDK 25). A stripped or packed binary decompiles to zero functions and says so. |
+| `/native decompile` returns 503 | Ghidra missing or JDK older than 25 — `mnexus doctor` names which. |
 | Risk score feels wrong | `mnexus/intelligence/risk_score.py` — pure function, easy to tune. |
 
 Next: drive a Frida session against the same project →
