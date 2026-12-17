@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -75,9 +76,16 @@ async def run_agent(*, project_id: str, workspace: Path, api_base: str, provider
     def event(kind: str, **kw: Any) -> None:
         rec.events.append({"t": _now().isoformat(timespec="seconds"), "kind": kind, **kw})
 
-    def account(res: ChatResult) -> None:
-        rec.input_tokens += res.input_tokens
-        rec.output_tokens += res.output_tokens
+    def account(res: ChatResult, sent: list[dict[str, Any]]) -> None:
+        tin, tout = res.input_tokens, res.output_tokens
+        if tin == 0 and tout == 0:  # some local servers omit usage: a cap that counts nothing is no cap
+            tin = sum(len(str(m.get("content") or "")) for m in sent) // 4
+            tout = (len(res.text) + sum(len(json.dumps(c.arguments)) for c in res.tool_calls)) // 4
+            if "estimated" not in rec.cost_note:
+                rec.cost_note = (rec.cost_note + " " if rec.cost_note else "") + \
+                    "token counts estimated from text length: the provider reported no usage"
+        rec.input_tokens += tin
+        rec.output_tokens += tout
         rec.cost_usd = cost_usd(cfg.provider, cfg.model, rec.input_tokens, rec.output_tokens)
 
     def stop_for_budget() -> str | None:
@@ -116,7 +124,7 @@ async def run_agent(*, project_id: str, workspace: Path, api_base: str, provider
                 event("stop", detail=scrub(str(exc))[:300])
                 raise _StopError("error") from exc
             rec.steps += 1
-            account(res)
+            account(res, messages)
             event("assistant", text=res.text, tool_calls=[c.name for c in res.tool_calls])
             if not res.tool_calls:
                 if res.text.strip():
@@ -132,6 +140,11 @@ async def run_agent(*, project_id: str, workspace: Path, api_base: str, provider
             empty_in_a_row = 0
             messages.append({"role": "assistant", "content": res.text, "tool_calls": res.tool_calls})
             for i, tc in enumerate(res.tool_calls):
+                if i > 0:  # policy can change between the calls of one turn
+                    why = policy_check()
+                    if why:
+                        event("stop", detail=scrub(why)[:300])
+                        raise _StopError("policy_changed")
                 outcome = await _one_call(tools, tc, i, cancel, deadline, event)
                 body = outcome.text if outcome.refused else wrap_untrusted(tc.name, outcome.text)
                 messages.append({"role": "tool", "tool_call_id": tc.id, "name": tc.name, "content": body})
@@ -141,6 +154,7 @@ async def run_agent(*, project_id: str, workspace: Path, api_base: str, provider
     except Exception as exc:  # noqa: BLE001 - the contract is "never raises"
         event("stop", detail=scrub(f"{type(exc).__name__}: {exc}")[:300])
         reason = "error"
+    tools.close()
     rec.status = "finished"
     rec.stop_reason = reason
     rec.finished_at = _now()

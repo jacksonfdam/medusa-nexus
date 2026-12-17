@@ -28,7 +28,7 @@ Intersected with your [MCP allowlist](/integrations/mcp): disable a tool there a
 it on the next call. `execute_attack`, `scan_apk`, `run_pipeline`, `analyze_native_lib` and
 `firebase_probe` are never offered, even if the allowlist permits them.
 
-- **Pinned to one project.** The model never sees `project_id`; passing another one is refused.
+- **Pinned to one project.** The model never sees `project_id`; passing another one is refused, and so is a `get_finding` result that belongs to a different project.
 - **Author is stamped by the server** as `agent:<provider>/<model>`. The model cannot set it.
 - **Arguments are validated** against each tool's schema (unknown keys, wrong types, over 32 KB: refused).
 - At most 8 tool calls per model turn; extra calls are answered with a refusal.
@@ -43,8 +43,8 @@ APK steering the run; it does not make a weak model safe. Use a model that passe
 
 ## Limits and stop reasons
 
-Limits come from `llm_config.json` (editable in LLM.CFG): steps, minutes, tokens and an optional
-cost cap in USD.
+Limits come from `llm_config.json`: steps, minutes and tokens (editable in LLM.CFG) and an optional
+cost cap in USD (`max_cost_usd`, set with `PUT /v1/llm/config` or by editing the file).
 
 | stop reason | meaning |
 | ----------- | ------- |
@@ -66,7 +66,7 @@ A model with no known price runs under the token cap only, and the run says so. 
 
 A run starts only if the agent switch is on **and** TEST MODEL passed for the exact provider, model
 and endpoint, the provider is confirmed, MCP is enabled and `submit_assessment` is allowed. One run
-per project at a time. All of this is re-checked before every step.
+per project at a time. All of this is re-checked before every step and between the tool calls of one turn. A tool call already running when you press STOP is abandoned, not killed; native decompiles are capped to the run's remaining time.
 
 ### SPA
 
@@ -94,7 +94,7 @@ curl -X POST localhost:8765/v1/projects/PRJ-…/agent/runs/RUN-…/cancel
 ## Transcripts
 
 `<workspace>/agent_runs/<project>/<run>.json`, mode 0600, written after every step. Provider keys,
-bearer tokens, `sk-…` keys, AWS key ids, PEM private keys and `password=`/`token=` values are masked.
+bearer tokens, `sk-…`, `AIza…`, `gsk_…`, `ghp_…` and `xox…` keys, AWS key ids, PEM private keys and `password`/`token`/`api_key`/`secret` values (plain or JSON) are masked. Keys held only in the OS keychain are not matched literally.
 Findings about hardcoded secrets still carry them in the project itself, as before.
 To delete transcripts, remove that folder.
 

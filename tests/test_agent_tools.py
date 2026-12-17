@@ -149,3 +149,34 @@ async def test_runs_off_the_event_loop(tmp_path: Path, spy: Spy) -> None:
     assert spy.thread != threading.main_thread().name
     assert spy.thread is not None
     assert spy.thread.startswith("asyncio_")
+
+
+async def test_get_finding_of_another_project_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(mcp_server._HANDLERS, "get_finding", lambda a: {
+        "status": 200, "finding": {"project_id": "PRJ-OTHER", "id": "FND-1", "title": "secret of another app"}})
+    out = await tools(tmp_path).call("get_finding", {"finding_id": "FND-1"}, timeout_s=5)
+    assert not out.ok
+    assert "another app" not in out.text
+    monkeypatch.setitem(mcp_server._HANDLERS, "get_finding", lambda a: {
+        "status": 200, "finding": {"project_id": "PRJ-1", "id": "FND-1", "title": "mine"}})
+    assert (await tools(tmp_path).call("get_finding", {"finding_id": "FND-1"}, timeout_s=5)).ok
+
+
+async def test_native_timeout_is_clamped_and_force_is_not_offered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict] = []
+    monkeypatch.setitem(mcp_server._HANDLERS, "decompile_native", lambda a: seen.append(dict(a)) or {"status": 200})
+    t = tools(tmp_path)
+    await t.call("decompile_native", {"lib": "lib/x.so", "timeout_s": 3600}, timeout_s=100)
+    assert seen[0]["timeout_s"] <= 100
+    await t.call("decompile_native", {"lib": "lib/x.so"}, timeout_s=100)
+    assert seen[1]["timeout_s"] <= 100
+    out = await t.call("decompile_project", {"force": True}, timeout_s=100)
+    assert out.refused
+
+
+async def test_closed_tools_do_not_start_new_handlers(tmp_path: Path, spy: Spy) -> None:
+    t = tools(tmp_path)
+    t.close()
+    out = await t.call("get_finding", {"finding_id": "F"}, timeout_s=5)
+    assert out.refused
+    assert spy.calls == []

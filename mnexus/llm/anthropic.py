@@ -21,6 +21,8 @@ def _to_wire(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         role = m.get("role")
         if role == "system":
             continue
+        if role == "assistant" and not m.get("tool_calls") and not str(m.get("content") or "").strip():
+            continue  # the Messages API rejects empty assistant content
         if role == "assistant" and m.get("tool_calls"):
             blocks: list[dict[str, Any]] = []
             if m.get("content"):

@@ -219,3 +219,20 @@ async def test_record_is_saved_after_every_step(tmp_path: Path, handlers: dict) 
     back = store.load(PID, rec.run_id)
     assert back is not None
     assert back.steps == 2
+
+
+async def test_policy_is_rechecked_between_tool_calls_of_one_turn(tmp_path: Path, handlers: dict) -> None:
+    flips = iter([None, None, "agent switch was turned off"])
+    p = Script([turn(call("get_next_actions"), call("get_finding", finding_id="F1"), call("get_finding", finding_id="F2"))])
+    rec, _ = await go(tmp_path, p, policy=lambda: next(flips, "gone"))
+    assert rec.stop_reason == "policy_changed"
+    assert len(handlers["get_next_actions"]) == 1
+    assert len(handlers["get_finding"]) == 1
+
+
+async def test_token_cap_still_bites_when_the_provider_reports_no_usage(tmp_path: Path, handlers: dict) -> None:
+    big = "x" * 8_000  # ~2k tokens by the chars/4 estimate
+    p = Script([ChatResult(text=big, tool_calls=[call("get_next_actions")]) for _ in range(6)])
+    rec, _ = await go(tmp_path, p, max_tokens=3_000)
+    assert rec.stop_reason == "token_cap"
+    assert "estimated" in rec.cost_note

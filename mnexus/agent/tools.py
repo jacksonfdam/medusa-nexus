@@ -41,6 +41,11 @@ class LoopTools:
         self.workspace = workspace
         self.api_base = api_base
         self.author = author[:64]
+        self._closed = False
+
+    def close(self) -> None:
+        """The run is over: handlers still queued must not start (a cancelled run cannot write later)."""
+        self._closed = True
 
     def allowed_names(self) -> set[str]:
         """Loop set ∩ live allowlist, re-read from disk every time: policy edits bite mid-run."""
@@ -58,6 +63,7 @@ class LoopTools:
                 continue
             params = json.loads(json.dumps(spec.get("inputSchema") or {"type": "object", "properties": {}}))
             params.get("properties", {}).pop("project_id", None)
+            params.get("properties", {}).pop("force", None)  # cache-busting re-runs are not the model's call
             if "required" in params:
                 params["required"] = [r for r in params["required"] if r != "project_id"]
             out.append({"type": "function", "function": {
@@ -71,6 +77,8 @@ class LoopTools:
             return ToolOutcome(False, scrub(f"tool failed: {type(exc).__name__}: {exc}")[:500])
 
     async def _call(self, name: str, args: object, timeout_s: float) -> ToolOutcome:
+        if self._closed:
+            return _refuse("this run is over")
         if name not in LOOP_TOOLS:
             return _refuse(f"tool '{name}' is not available to the in-Nexus agent")
         if name not in self.allowed_names():
@@ -87,14 +95,20 @@ class LoopTools:
             call_args.pop("project_id")
         schema = json.loads(json.dumps(spec.get("inputSchema") or {}))
         schema.get("properties", {}).pop("project_id", None)
+        schema.get("properties", {}).pop("force", None)
         schema["required"] = [r for r in schema.get("required", []) if r != "project_id"]
         bad = validate_args(schema, call_args)
         if bad:
             return _refuse(bad)
         call_args["project_id"] = self.project_id
         limit = min(timeout_s, MAX_DECOMPILE_S)
+        if name == "decompile_native":  # the model must not outlive the run's budget with a long server-side job
+            asked = call_args.get("timeout_s")
+            call_args["timeout_s"] = max(30, min(int(asked) if isinstance(asked, int) else int(limit), int(limit)))
 
         def run() -> Any:
+            if self._closed:
+                return {"status": 0, "error": "run is over"}
             t1 = mcp_server._API_BASE_OVERRIDE.set(self.api_base)
             t2 = mcp_server._AUTHOR_OVERRIDE.set(self.author)
             try:
@@ -107,6 +121,11 @@ class LoopTools:
             result = await asyncio.wait_for(asyncio.to_thread(run), limit)
         except TimeoutError:
             return ToolOutcome(False, f"tool '{name}' timed out after {limit:.0f}s")
+        if name == "get_finding" and isinstance(result, dict):
+            # The API resolves finding ids across every project; this run is pinned to one.
+            found = result.get("finding")
+            if isinstance(found, dict) and found.get("project_id") not in (None, self.project_id):
+                return _refuse(f"that finding belongs to another project; this run is pinned to {self.project_id}")
         text = cap_result(json.dumps(result, ensure_ascii=False, default=str))
         status = result.get("status") if isinstance(result, dict) else None
         ok = not (isinstance(status, int) and not 200 <= status < 300)

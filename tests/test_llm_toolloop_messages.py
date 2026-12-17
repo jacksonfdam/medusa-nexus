@@ -69,3 +69,10 @@ async def test_assistant_with_no_text_sends_no_empty_block() -> None:
 async def test_plain_messages_still_pass_through_unchanged() -> None:
     body = await sent_body("openai", [{"role": "user", "content": "hi"}], {"choices": [{"message": {}}]})
     assert body["messages"] == [{"role": "user", "content": "hi"}]
+
+
+async def test_anthropic_drops_empty_assistant_turns() -> None:
+    convo = [{"role": "user", "content": "go"}, {"role": "assistant", "content": "  "},
+             {"role": "user", "content": "nudge"}]
+    body = await sent_body("anthropic", convo, {"content": []})
+    assert [m["role"] for m in body["messages"]] == ["user", "user"]
