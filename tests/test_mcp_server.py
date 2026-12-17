@@ -501,3 +501,84 @@ def test_decompile_native_forwards_optional_timeout(api_recorder) -> None:
     calls, _ = api_recorder
     _call("decompile_native", {"project_id": "PRJ-1", "lib": "lib/a/x.so", "timeout_s": 900})
     assert calls[-1]["path"] == "/v1/projects/PRJ-1/native/decompile?lib=lib%2Fa%2Fx.so&timeout_s=900"
+
+
+# ─── agent assessments ─────────────────────────────────────────────────
+
+
+def _result(res: dict) -> dict:
+    import json
+
+    return json.loads(res["result"]["content"][0]["text"])
+
+
+def test_assessment_tools_are_listed() -> None:
+    res = mcp_server.dispatch({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    names = {t["name"] for t in res["result"]["tools"]}
+    assert {"submit_assessment", "get_next_actions"} <= names
+
+
+def test_submit_assessment_posts_with_the_client_as_author(api_recorder, monkeypatch) -> None:
+    calls, _ = api_recorder
+    monkeypatch.setattr(mcp_server, "_CLIENT_NAME", None)
+    mcp_server.dispatch({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                         "params": {"clientInfo": {"name": "Test Client"}}})
+    _call("submit_assessment", {
+        "project_id": "PRJ-1", "finding_id": "FND-1", "verdict": "likely", "confidence": 0.7,
+        "evidence": "seen", "mitigation": "fix it",
+    })
+    assert calls[-1]["method"] == "POST"
+    assert calls[-1]["path"] == "/v1/projects/PRJ-1/assessments"
+    assert calls[-1]["body"]["author"] == "mcp:Test Client"
+    assert calls[-1]["body"]["verdict"] == "likely"
+    assert "project_id" not in calls[-1]["body"]
+
+
+def test_submit_assessment_author_falls_back_to_unknown(api_recorder, monkeypatch) -> None:
+    calls, _ = api_recorder
+    monkeypatch.setattr(mcp_server, "_CLIENT_NAME", None)
+    _call("submit_assessment", {"project_id": "P", "finding_id": "F", "verdict": "likely",
+                                "confidence": 1, "evidence": "e", "mitigation": "m"})
+    assert calls[-1]["body"]["author"] == "mcp:unknown"
+
+
+def test_submit_assessment_cannot_spoof_author(api_recorder, monkeypatch) -> None:
+    calls, _ = api_recorder
+    monkeypatch.setattr(mcp_server, "_CLIENT_NAME", "Real")
+    _call("submit_assessment", {"project_id": "P", "finding_id": "F", "verdict": "likely", "confidence": 1,
+                                "evidence": "e", "mitigation": "m", "author": "admin"})
+    assert calls[-1]["body"]["author"] == "mcp:Real"
+
+
+def test_submit_assessment_schema_has_four_verdicts_and_no_confirmed() -> None:
+    tool = next(t for t in mcp_server.TOOLS if t["name"] == "submit_assessment")
+    enum = tool["inputSchema"]["properties"]["verdict"]["enum"]
+    assert sorted(enum) == ["confirmed-by-source", "false-positive", "likely", "needs-human"]
+    assert "never replaces" in tool["description"]
+    assert set(tool["inputSchema"]["required"]) >= {"project_id", "finding_id", "verdict", "evidence", "mitigation"}
+
+
+def test_get_next_actions_passes_limit(api_recorder) -> None:
+    calls, _ = api_recorder
+    _call("get_next_actions", {"project_id": "PRJ-1", "limit": 5})
+    assert calls[-1]["method"] == "GET"
+    assert calls[-1]["path"] == "/v1/projects/PRJ-1/next-actions?limit=5"
+    _call("get_next_actions", {"project_id": "PRJ-1"})
+    assert calls[-1]["path"] == "/v1/projects/PRJ-1/next-actions"
+
+
+def test_api_validation_error_is_surfaced_to_the_agent(api_recorder) -> None:
+    _, response = api_recorder
+    response.update(status=422, body={"detail": "mitigation must not be blank"})
+    out = _result(_call("submit_assessment", {"project_id": "P", "finding_id": "F", "verdict": "likely",
+                                              "confidence": 1, "evidence": "e", "mitigation": "m"}))
+    assert out["status"] == 422
+    assert "mitigation must not be blank" in str(out["assessment"])
+
+
+def test_disabled_submit_assessment_is_refused_and_hidden(api_recorder, monkeypatch) -> None:
+    monkeypatch.setattr(mcp_server, "_allowed_tool_names", lambda: {"get_next_actions"})
+    res = _call("submit_assessment", {"project_id": "P"})
+    assert "disabled by MedusaNexus" in res["error"]["message"]
+    listed = mcp_server.dispatch({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+    assert [t["name"] for t in listed["result"]["tools"]] == ["get_next_actions"]

@@ -50,6 +50,9 @@ TOOL_GROUPS: dict[str, str] = {
     "get_attack_plan": "read",
     "plan_attack": "write",
     "execute_attack": "write",
+    # agent write-back
+    "get_next_actions": "read",
+    "submit_assessment": "write",
 }
 
 # Short human label of the underlying route, for the panel (not wire-load).
@@ -78,6 +81,8 @@ TOOL_ROUTES: dict[str, str] = {
     "get_attack_plan": "GET /v1/projects/{id}/attack",
     "plan_attack": "POST /v1/projects/{id}/attack/plan",
     "execute_attack": "POST /v1/projects/{id}/attack/execute",
+    "get_next_actions": "GET /v1/projects/{id}/next-actions",
+    "submit_assessment": "POST /v1/projects/{id}/assessments",
 }
 
 _CONFIG_FILENAME = "mcp_config.json"
