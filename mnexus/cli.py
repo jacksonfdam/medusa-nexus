@@ -151,6 +151,7 @@ def _help(state: ReplState, args: list[str]) -> None:
         ("/native decompile|fn|find <lib> …", "Ghidra-decompile one native binary on demand, read a function, or search it."),
         ("/mcp [verb]",      "MCP control plane · status · tools · enable · disable · allow/block <tool|all> · setup <agent>."),
         ("/attack [plan|show|run]", "Proactive exploitation: build PoCs (plan), print them (show), fire the adb subset (run --go)."),
+        ("/agent [run|status|stop|show] [--project <id>]", "In-Nexus agent: run the audit playbook with the model from /llm, watch it, stop it. Read and plan only."),
         ("/llm [status|models|test|use|agent]", "LLM.CFG from the REPL: pick the agent's provider and model, TEST MODEL, arm the agent toggle."),
         ("/assess [show|next|sarif]", "Agent verdicts with mitigations, the ranked queue an agent works, or a SARIF 2.1.0 file for CI."),
         ("/attribute",       "Re-tag findings with SDK / first-party owners (LibraryAttributionAudit back-fill)."),
@@ -2033,6 +2034,110 @@ def _llm(state: ReplState, args: list[str]) -> None:
     console.print(f"  [dim]{esc(str(prov.get('privacy', '')))}[/dim]")
 
 
+# ─── /agent — the in-Nexus audit loop ─────────────────────────────────
+
+def _agent(state: ReplState, args: list[str]) -> None:
+    """`/agent [run|status|stop|show [<run_id>]] [--project <id>]`.
+
+    Runs the audit_project playbook with the model from /llm: read, nav and plan
+    tools only, under step, time, token and cost caps. Device execution stays a
+    human opt-in elsewhere. Everything the model or the APK wrote prints literally.
+    """
+    from rich.markup import escape as esc
+
+    usage = "[red]usage:[/red] /agent [run|status|stop|show [<run_id>]] [--project <id>]"
+    project_id = state.active_project_id
+    positional: list[str] = []
+    it = iter(args)
+    for tok in it:
+        if tok == "--project":
+            project_id = next(it, "") or project_id
+        elif tok in ("-h", "--help"):
+            console.print(usage)
+            return
+        elif tok.startswith("-"):
+            console.print(f"[yellow]ignored arg:[/yellow] {tok}")
+        else:
+            positional.append(tok)
+    sub = positional[0] if positional else "status"
+    if sub not in ("run", "status", "stop", "show") or len(positional) > (2 if sub == "show" else 1):
+        console.print(usage)
+        return
+    if not project_id:
+        console.print("[red]no active project.[/red] /use <id> or pass --project.")
+        return
+    if not _require_server(state):
+        return
+
+    def clean(value: object, limit: int = 200) -> str:
+        text = "".join(ch for ch in str(value) if ch.isprintable())  # model text may carry terminal escapes
+        return esc(text[:limit])
+
+    def fail(what: str, status: int, body: object) -> None:
+        detail = body.get("detail", body) if isinstance(body, dict) else body
+        console.print(f"[red]agent {what} failed[/red] \\[{status}] {clean(detail, 240)}")
+
+    base = f"/v1/projects/{project_id}/agent"
+    if sub == "run":
+        status, body = _api_request(state, "POST", f"{base}/run")
+        if status != 202 or not isinstance(body, dict):
+            fail("run", status, body)
+            return
+        where = "[yellow]THIRD PARTY[/yellow]" if body.get("privacy_group") != "local" else "local"
+        console.print(f"[green]started[/green] {clean(body['run_id'])} [dim]· {clean(body['provider'])}/"
+                      f"{clean(body['model'])} · {where}[/dim]")
+        if body.get("privacy_group") != "local":
+            console.print("[yellow]third party:[/yellow] text from the analysed app is sent to this provider.")
+        if body.get("cost_note"):
+            console.print(f"[dim]{clean(body['cost_note'])}[/dim]")
+        console.print("[dim]watch with /agent status, stop with /agent stop[/dim]")
+        return
+
+    status, body = _api_request(state, "GET", f"{base}/runs")
+    if status != 200 or not isinstance(body, dict):
+        fail(sub, status, body)
+        return
+    runs = body.get("runs") or []
+
+    if sub == "stop":
+        active = next((r for r in runs if r.get("status") == "running"), None)
+        if not active:
+            console.print("[dim]nothing running.[/dim]")
+            return
+        status, body = _api_request(state, "POST", f"{base}/runs/{active['run_id']}/cancel")
+        if status != 200:
+            fail("stop", status, body)
+            return
+        console.print(f"[yellow]cancelling[/yellow] {clean(active['run_id'])}")
+        return
+
+    if sub == "status":
+        if not runs:
+            console.print("[dim]no runs yet. /agent run to start one.[/dim]")
+            return
+        r = runs[0]
+        cost = f"${r['cost_usd']:.4f}" if r.get("cost_usd") is not None else "cost unknown"
+        reason = r.get("stop_reason") or "running"
+        console.print(f"[bold]agent[/bold] {clean(r['run_id'])} [dim]· {clean(r['status'])} · {clean(reason)}[/dim]")
+        console.print(f"  {r['steps']} steps · {r['input_tokens'] + r['output_tokens']} tokens · {clean(cost)}")
+        return
+
+    run_id = positional[1] if len(positional) > 1 else (runs[0]["run_id"] if runs else None)
+    if not run_id:
+        console.print("[dim]no runs yet.[/dim]")
+        return
+    status, body = _api_request(state, "GET", f"{base}/runs/{run_id}")
+    if status != 200 or not isinstance(body, dict):
+        fail("show", status, body)
+        return
+    for e in (body.get("events") or [])[-20:]:
+        detail = e.get("name") or e.get("reason") or e.get("detail") or e.get("text") or ""
+        extra = f" {clean(e['text'], 160)}" if e.get("kind") == "tool_result" and e.get("name") else ""
+        if e.get("kind") == "assistant":
+            detail = e.get("text") or ", ".join(e.get("tool_calls") or [])
+        console.print(f"  [dim]{clean(e.get('kind', '?'))}[/dim] {clean(detail, 160)}{extra}")
+
+
 # ─── /backup + /delete — project lifecycle ────────────────────────────
 
 def _backup(state: ReplState, args: list[str]) -> None:
@@ -2518,6 +2623,7 @@ SLASH_COMMANDS = {
     "attack":    _attack,
     "assess":    _assess,
     "llm":       _llm,
+    "agent":     _agent,
     "attribute": _attribute,
     "backup":    _backup,
     "delete":    _delete,

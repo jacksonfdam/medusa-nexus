@@ -1,6 +1,7 @@
 // ── auto-wired ES-module imports ──
 import { $, escapeHtml, h } from "./01-core.js";
 import { bindProjectTabActions, projectTabs } from "./04a-project-views.js";
+import { agentRunView, mountAgentRun } from "./18-agent-run-panel.js";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  *  PROJECT SUB-VIEW — Agent assessments
@@ -50,6 +51,8 @@ function view_project_assess(ctx) {
             severity or hide a finding. Agents write with <code>submit_assessment</code>; this tab only reads.</div>
         </div>
       </section>
+
+      ${agentRunView()}
 
       <section class="panel">
         <div class="panel-head">// NEXT ACTIONS</div>
@@ -210,6 +213,7 @@ async function mount_project_assess(ctx) {
     const id = ctx.params.id;
     if (!id) return;
     const base = `/v1/projects/${encodeURIComponent(id)}`;
+    mountAgentRun(id);
     try {
         const [asm, next] = await Promise.all([
             _json(`${base}/assessments`),
