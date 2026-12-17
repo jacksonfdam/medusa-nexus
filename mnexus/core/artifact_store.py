@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from mnexus.models.assessment import AgentAssessment
+from mnexus.models.finding import Finding
 from mnexus.models.play_account import PlayAccount
 from mnexus.models.play_scan import PlayScanRecord
 from mnexus.models.project import Project
@@ -127,7 +129,44 @@ class ArtifactStore:
 
     # ─── projects ───
 
+    def _merge_append_only(self, project: Project) -> None:
+        """Fold stored assessments / agent findings into ``project`` before it overwrites the row.
+
+        Agent assessments are append-only. Every other writer (rescan, attack execute,
+        attribute, pipelines) loads a project, works for a while and saves its copy back
+        with INSERT OR REPLACE, which would erase whatever an agent recorded in between.
+        Union by id keeps both; nothing in Nexus deletes an assessment.
+        """
+        try:
+            row = self._conn.execute(
+                "SELECT json_extract(payload, '$.assessments') AS a, "
+                "json_extract(payload, '$.agent_findings') AS f FROM projects WHERE id = ?",
+                (project.id,),
+            ).fetchone()
+        except sqlite3.OperationalError:  # SQLite built without JSON1: pay for the full parse
+            stored = self.load_project(project.id)
+            row = None if stored is None else {
+                "a": json.dumps([a.model_dump(mode="json") for a in stored.assessments]),
+                "f": json.dumps([f.model_dump(mode="json") for f in stored.agent_findings]),
+            }
+        if not row:
+            return
+        have_a = {a.id for a in project.assessments}
+        have_f = {f.id for f in project.agent_findings}
+        try:
+            old_a = [AgentAssessment.model_validate(x) for x in json.loads(row["a"] or "[]")]
+            old_f = [Finding.model_validate(x) for x in json.loads(row["f"] or "[]")]
+        except (ValueError, TypeError):
+            return  # a corrupt stored row must not block saving the project
+        missing_a = [a for a in old_a if a.id not in have_a]
+        missing_f = [f for f in old_f if f.id not in have_f]
+        if missing_a:
+            project.assessments = sorted([*project.assessments, *missing_a], key=lambda a: a.created_at)
+        if missing_f:
+            project.agent_findings = sorted([*project.agent_findings, *missing_f], key=lambda f: f.created_at)
+
     def save_project(self, project: Project) -> None:
+        self._merge_append_only(project)
         payload = project.model_dump_json()
         self._conn.execute(
             """

@@ -13,6 +13,7 @@ import logging
 import shutil
 import sqlite3
 import uuid
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,14 +31,22 @@ from mnexus.engines.ghidra_export import search_functions
 from mnexus.engines.vphone_engine import VPhoneEngine
 from mnexus.intelligence.correlator import FindingCorrelator
 from mnexus.intelligence.hook_generator import HookGenerator
+from mnexus.intelligence.assessments import AssessmentError, finding_status, split_orphans
+from mnexus.intelligence.assessments import submit as submit_assessment
+from mnexus.intelligence.native_store import (
+    decompile_state as native_decompile_state,
+)
 from mnexus.intelligence.native_store import (
     load_export,
     lock_for,
     safe_lib_path,
     save_export,
 )
+from mnexus.intelligence.next_actions import rank_next_actions
+from mnexus.models.assessment import AssessmentSubmission
 from mnexus.models.finding import FindingCategory, Severity
 from mnexus.models.project import Project
+from mnexus.reporting.generator import collect_findings
 from mnexus.reporting.generator import ReportFormat, ReportGenerator, ReportTemplate
 
 # Where our templates + SPA assets live until the React app exists.
@@ -345,11 +354,14 @@ async def get_finding(finding_id: str) -> dict[str, Any]:
     nexus: MedusaNexus = app.state.nexus
     for row in nexus.db.list_projects():
         p = nexus.db.load_project(row["id"])
-        if not p or not p.attack_surface:
+        if not p:
             continue
-        for f in p.attack_surface.findings:
+        for f in collect_findings(p):
             if f.id == finding_id:
-                return {"project_id": p.id, **f.model_dump(mode="json")}
+                return {"project_id": p.id, "provenance": "tool", **f.model_dump(mode="json")}
+        for f in p.agent_findings:
+            if f.id == finding_id:
+                return {"project_id": p.id, "provenance": "agent-proposed", **f.model_dump(mode="json")}
     raise HTTPException(404, f"no finding with id {finding_id}")
 
 
@@ -3169,8 +3181,15 @@ async def export_project(project_id: str, fmt: str) -> Response:
         body = to_deeplink_script(project)
         media = "application/x-sh"
         suffix = "deeplink-probe.sh"
+    elif fmt_l == "sarif":
+        # SARIF 2.1.0: one result per occurrence, agent verdicts as properties, no suppressions.
+        from mnexus.exporters.sarif import to_sarif
+
+        body = json.dumps(to_sarif(project), indent=2)
+        media = "application/sarif+json"
+        suffix = "findings.sarif"
     else:
-        raise HTTPException(400, f"unsupported format '{fmt}' — pick postman / caido / burp / moxy / deeplinks")
+        raise HTTPException(400, f"unsupported format '{fmt}' — pick postman / caido / burp / moxy / deeplinks / sarif")
 
     fname = f"{project_id}-{suffix}"
     return Response(
@@ -4551,6 +4570,98 @@ async def project_findings_diff(project_id: str, against: str | None = None) -> 
             "created_at": p.created_at.isoformat(),
         },
         "diff": findings_diff(base_findings, head_findings),
+    }
+
+
+# ─── agent assessments ──────────────────────────────────────────────────
+# Agents (MCP clients, later the in-Nexus loop) record opinions on findings.
+# An opinion sits beside the tool result and never replaces it. The write path
+# loads → submits → saves with no ``await`` in between, so concurrent agents
+# cannot lose each other's updates.
+
+
+def _native_lib_states(p: Project, workspace: Path) -> dict[str, str]:
+    """``{lib path: "ready" | "none"}`` for every ``lib/<abi>/*.so`` in the archive."""
+    try:
+        with zipfile.ZipFile(p.apk_path) as zf:
+            libs = sorted(
+                n for n in zf.namelist()
+                if n.startswith("lib/") and n.endswith(".so") and n.count("/") == 2
+            )
+    except (OSError, zipfile.BadZipFile):
+        return {}
+    return {lib: native_decompile_state(workspace, p.id, lib) for lib in libs}
+
+
+def _status_json(st: Any) -> dict[str, Any]:
+    return {
+        "finding_id": st.finding_id,
+        "headline": st.headline.value if st.headline else None,
+        "disputed": st.disputed,
+        "assessors": st.assessors,
+        "latest": [a.id for a in st.latest],
+    }
+
+
+@app.post("/v1/projects/{project_id}/assessments")
+async def assessments_submit(project_id: str, body: AssessmentSubmission, response: Response) -> dict[str, Any]:
+    """Record an agent assessment. 201 new · 200 exact replay · 404 · 409 cap · 422 invalid."""
+    p = _require_project(project_id)
+    nexus: MedusaNexus = app.state.nexus
+    try:
+        record, created = submit_assessment(p, body)
+    except AssessmentError as e:
+        code = {"unknown_finding": 404, "limit": 409}.get(e.kind, 422)
+        raise HTTPException(code, str(e)) from e
+    if created:
+        nexus.db.save_project(p)
+    response.status_code = 201 if created else 200
+    proposed = next((f for f in p.agent_findings if f.id == record.proposed_finding_id), None)
+    return {
+        "project_id": p.id,
+        "created": created,
+        "assessment": record.model_dump(mode="json"),
+        "proposed_finding": proposed.model_dump(mode="json") if proposed else None,
+    }
+
+
+@app.get("/v1/projects/{project_id}/assessments")
+async def assessments_get(project_id: str) -> dict[str, Any]:
+    p = _require_project(project_id)
+    attached, orphaned = split_orphans(p)
+    ids = sorted({a.finding_id for a in attached})
+    # titles + severities for everything an assessment can point at (dynamic findings included)
+    known = {f.id: f for f in collect_findings(p)}
+    findings = {
+        fid: {"title": known[fid].title, "severity": known[fid].severity.value, "provenance": "tool"}
+        for fid in ids if fid in known
+    }
+    return {
+        "project_id": p.id,
+        "count": len(p.assessments),
+        "assessments": [a.model_dump(mode="json") for a in attached],
+        "orphaned": [a.model_dump(mode="json") for a in orphaned],
+        "agent_findings": [f.model_dump(mode="json") for f in p.agent_findings],
+        "statuses": {fid: _status_json(finding_status(p, fid)) for fid in ids},
+        "findings": findings,
+    }
+
+
+@app.get("/v1/projects/{project_id}/next-actions")
+async def next_actions_get(project_id: str, limit: int = 20) -> dict[str, Any]:
+    """Ranked to-do list for an agent: unassessed CRITICAL/HIGH first, then PoC gaps and native libs."""
+    p = _require_project(project_id)
+    nexus: MedusaNexus = app.state.nexus
+    libs = await asyncio.to_thread(_native_lib_states, p, nexus.config.workspace)
+    actions = rank_next_actions(p, libs, limit=limit)
+    return {
+        "project_id": p.id,
+        "count": len(actions),
+        "actions": [
+            {"kind": a.kind, "target": a.target, "reason": a.reason, "priority": a.priority,
+             "tool": a.tool, "args": a.args}
+            for a in actions
+        ],
     }
 
 

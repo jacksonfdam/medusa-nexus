@@ -91,3 +91,12 @@ def test_native_tools_are_grouped_and_routed() -> None:
     assert mc.TOOL_ROUTES["decompile_native"] == "POST /v1/projects/{id}/native/decompile"
     assert mc.TOOL_ROUTES["get_native_function"] == "GET /v1/projects/{id}/native/function"
     assert mc.TOOL_ROUTES["search_native"] == "GET /v1/projects/{id}/native/search"
+
+
+def test_assessment_tools_are_grouped_and_routed() -> None:
+    from mnexus.mcp_config import TOOL_GROUPS, TOOL_ROUTES
+
+    assert TOOL_GROUPS["submit_assessment"] == "write"
+    assert TOOL_GROUPS["get_next_actions"] == "read"
+    assert TOOL_ROUTES["submit_assessment"] == "POST /v1/projects/{id}/assessments"
+    assert TOOL_ROUTES["get_next_actions"] == "GET /v1/projects/{id}/next-actions"

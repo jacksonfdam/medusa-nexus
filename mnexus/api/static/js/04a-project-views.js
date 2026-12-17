@@ -248,6 +248,7 @@ function projectTabs(id, active) {
         ["runtime", "RUNTIME"],
         ["network", "NETWORK"],
         ["attack", "ATTACK"],
+        ["assess", "ASSESS"],
         ["report", "REPORT"],
     ];
     return `
