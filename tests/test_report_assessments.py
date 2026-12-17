@@ -127,3 +127,15 @@ def test_json_groups_are_lossless(tmp_path: Path) -> None:
     data = json.loads(_render(p, tmp_path, ReportFormat.JSON))
     assert sum(g["count"] for g in data["finding_groups"]) == 3
     assert len({g["group_id"] for g in data["finding_groups"]}) == 1
+
+
+def test_titles_cannot_inject_headings_links_or_html(tmp_path: Path) -> None:
+    evil_tool = make_finding(title="x\n# FAKE HEADING SAFE")
+    p = make_project(tmp_path, [evil_tool])
+    submit(p, sub())
+    submit(p, sub("new", new_finding=proposal(title="<img src=x onerror=alert(1)> [click](javascript:alert(1))")))
+    md = _render(p, tmp_path, ReportFormat.MARKDOWN)
+    live = _outside_fences(md)
+    assert not any(line.startswith("# FAKE") for line in live)
+    assert "<img" not in md
+    assert "](javascript" not in md

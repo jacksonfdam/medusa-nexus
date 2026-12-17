@@ -78,6 +78,20 @@ def _block(text: str) -> list[str]:
     return [fence, text, fence]
 
 
+_MD_PUNCT = re.compile(r"([\\`*_\[\]()#!|~])")
+
+
+def _inline(text: str) -> str:
+    """One line of inert text: no line breaks, no HTML, no Markdown syntax.
+
+    Titles and ids come from an APK or an agent and land in headings; a newline plus ``#``
+    would otherwise add a heading of the attacker's choosing.
+    """
+    import html
+
+    return _MD_PUNCT.sub(r"\\\1", html.escape(" ".join(text.split()), quote=False))
+
+
 def _label(text: str) -> str:
     """An inline-safe label (author names): no backticks, no newlines."""
     return text.replace("`", "'").replace("\n", " ")
@@ -200,7 +214,7 @@ class ReportGenerator:
         lines.append("Every finding ships with remediation. If a block below is empty, the build is broken.")
         lines.append("")
         for entry in data.mitigation_playbook:
-            lines.append(f"### {entry.finding_id} · {entry.severity.value.upper()} · {entry.title}")
+            lines.append(f"### {_inline(entry.finding_id)} · {entry.severity.value.upper()} · {_inline(entry.title)}")
             lines.append("")
             lines.append(entry.remediation)
             lines.append("")
@@ -266,7 +280,8 @@ class ReportGenerator:
 
         for e in view["entries"]:
             f, st = e["finding"], e["status"]
-            lines += [f"### {f.id} · {f.severity.value.upper()} · {f.title}", "", badge(st, "AGENT-ASSESSED"), ""]
+            lines += [f"### {_inline(f.id)} · {f.severity.value.upper()} · {_inline(f.title)}", "",
+                      badge(st, "AGENT-ASSESSED"), ""]
             lines += verdicts(st, f)
 
         if view["proposed"]:
@@ -275,7 +290,7 @@ class ReportGenerator:
                       "until a tool or a human reproduces them.", ""]
             for e in view["proposed"]:
                 f, st = e["finding"], e["status"]
-                lines += [f"#### {f.id} · {f.severity.value.upper()} · {_label(f.title)}", "",
+                lines += [f"#### {_inline(f.id)} · {f.severity.value.upper()} · {_inline(f.title)}", "",
                           badge(st, "AGENT-PROPOSED · NEEDS PROOF"), "", "- description:", "",
                           *_block(f.description), "", "- evidence:", "", *_block(f.evidence), ""]
                 lines += verdicts(st, f)
