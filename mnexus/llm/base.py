@@ -37,3 +37,10 @@ class LlmProvider(Protocol):
 
     async def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *,
                    model: str, max_tokens: int = 1024) -> ChatResult: ...
+
+
+def as_text(content: Any) -> str:
+    """Tool results travel as strings on every wire; dicts are JSON-encoded, never passed through."""
+    import json
+
+    return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, default=str)

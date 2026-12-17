@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from mnexus.llm.base import ChatResult, ProviderError, ToolCall
+from mnexus.llm.base import ChatResult, ProviderError, ToolCall, as_text
 from mnexus.llm.http import request_json
 from mnexus.llm.model_filter import ModelInfo
 from mnexus.llm.providers import CURATED
@@ -31,6 +31,21 @@ def _params(details: Any) -> float | None:
         return float(raw) if raw else None
     except ValueError:
         return None
+
+
+def _to_wire(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for m in messages:
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            out.append({"role": "assistant", "content": m.get("content") or None, "tool_calls": [
+                {"id": c.id, "type": "function",
+                 "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)}}
+                for c in m["tool_calls"]]})
+        elif m.get("role") == "tool":
+            out.append({"role": "tool", "tool_call_id": m["tool_call_id"], "content": as_text(m.get("content", ""))})
+        else:
+            out.append(m)
+    return out
 
 
 class OpenAICompatProvider:
@@ -97,7 +112,7 @@ class OpenAICompatProvider:
 
     async def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, model: str,
                    max_tokens: int = 1024) -> ChatResult:
-        body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens}
+        body: dict[str, Any] = {"model": model, "messages": _to_wire(messages), "max_tokens": max_tokens}
         if tools:
             body["tools"] = tools
         data = await request_json(self.client, "POST", _join(self.base, "/chat/completions"),
