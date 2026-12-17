@@ -151,6 +151,7 @@ def _help(state: ReplState, args: list[str]) -> None:
         ("/native decompile|fn|find <lib> …", "Ghidra-decompile one native binary on demand, read a function, or search it."),
         ("/mcp [verb]",      "MCP control plane · status · tools · enable · disable · allow/block <tool|all> · setup <agent>."),
         ("/attack [plan|show|run]", "Proactive exploitation: build PoCs (plan), print them (show), fire the adb subset (run --go)."),
+        ("/llm [status|models|test|use|agent]", "LLM.CFG from the REPL: pick the agent's provider and model, TEST MODEL, arm the agent toggle."),
         ("/assess [show|next|sarif]", "Agent verdicts with mitigations, the ranked queue an agent works, or a SARIF 2.1.0 file for CI."),
         ("/attribute",       "Re-tag findings with SDK / first-party owners (LibraryAttributionAudit back-fill)."),
         ("/backup [--all]",  "Zip up one project (or every project) — model + findings + workspace + reports."),
@@ -1942,6 +1943,95 @@ def _assess(state: ReplState, args: list[str]) -> None:
         console.print(f"[dim]{len(body['orphaned'])} orphaned assessment(s) — their finding is gone (rescan).[/dim]")
 
 
+# ─── /llm — which model the in-Nexus agent talks to ──────────────────
+
+def _llm(state: ReplState, args: list[str]) -> None:
+    """`/llm [status|models|test|use <provider> <model> [--confirm]|agent on|off]`.
+
+    Mirrors the #/llm screen. Keys are never shown or stored: set them in the
+    environment. A third-party provider needs ``--confirm`` once, because it
+    sends the analysed app's text off this machine.
+    """
+    from rich.markup import escape as esc
+
+    usage = "[red]usage:[/red] /llm [status|models|test|use <provider> <model> [--confirm]|agent on|off]"
+    sub = args[0] if args else "status"
+    rest = args[1:]
+    if sub in ("-h", "--help") or sub not in ("status", "models", "test", "use", "agent"):
+        console.print(usage)
+        return
+    if sub == "use" and (len(rest) < 2 or (len(rest) == 2 and rest[1] == "--confirm")):
+        console.print(usage)
+        return
+    if sub == "agent" and (len(rest) != 1 or rest[0] not in ("on", "off")):
+        console.print(usage)
+        return
+    if not _require_server(state):
+        return
+
+    def fail(what: str, status: int, body: object) -> None:
+        detail = body.get("detail", body) if isinstance(body, dict) else body
+        console.print(f"[red]llm {what} failed[/red] \\[{status}] {esc(str(detail)[:240])}")
+
+    if sub == "models":
+        status, body = _api_request(state, "GET", "/v1/llm/models")
+        if status != 200 or not isinstance(body, dict):
+            return fail("models", status, body)
+        console.print(f"[bold]models[/bold] [dim]({esc(str(body.get('provider')))} · {len(body['models'])} shown · "
+                      f"{body.get('hidden', 0)} hidden)[/dim]")
+        for m in body["models"]:
+            console.print(f"  {esc(str(m['name']))} [dim]{esc(str(m['fits']))}[/dim]")
+        if body.get("error"):
+            console.print(f"[yellow]provider said:[/yellow] {esc(str(body['error']))}")
+        rec = body.get("recommendation") or {}
+        if rec and not rec.get("installed"):
+            hint = f" — {esc(rec['pull_command'])}" if rec.get("pull_command") else ""
+            console.print(f"[dim]recommended: {esc(str(rec['model']))}{hint}[/dim]")
+        return
+
+    if sub == "test":
+        status, body = _api_request(state, "POST", "/v1/llm/test", body={})
+        if status != 200 or not isinstance(body, dict):
+            return fail("test", status, body)
+        mark = "[green]pass[/green]" if body["ok"] else "[red]fail[/red]"
+        console.print(f"{mark} {esc(str(body['provider']))}/{esc(str(body['model']))} "
+                      f"[dim]{body['latency_ms']} ms · {esc(str(body['detail']))}[/dim]")
+        return
+
+    if sub in ("use", "agent"):
+        if sub == "use":
+            payload: dict[str, object] = {"provider": rest[0], "model": rest[1]}
+            if "--confirm" in rest:
+                payload["confirm_third_party"] = True
+        else:
+            payload = {"agent_enabled": rest[0] == "on"}
+        status, body = _api_request(state, "PUT", "/v1/llm/config", body=payload)
+        if status == 409 and isinstance(body, dict) and body.get("privacy"):
+            console.print(f"[yellow]third party:[/yellow] {esc(str(body['privacy']))}")
+            console.print("[dim]re-run with[/dim] [bold]--confirm[/bold] [dim]to accept.[/dim]")
+            return
+        if status != 200:
+            return fail(sub, status, body)
+        console.print("[green]saved[/green]")
+        return
+
+    status, body = _api_request(state, "GET", "/v1/llm/config")
+    if status != 200 or not isinstance(body, dict):
+        return fail("status", status, body)
+    c = body["config"]
+    prov = next((p for p in body["providers"] if p["id"] == c["provider"]), {})
+    key = prov.get("key", {})
+    key_txt = "no key needed" if not key.get("env") else (
+        f"key set ({key['source']})" if key.get("set") else f"key missing ({esc(str(key['env']))})")
+    t = c.get("tested")
+    tested = "untested" if not t else ("test passed" if t["ok"] else "test FAILED")
+    console.print(f"[bold]llm[/bold] {esc(str(c['provider']))} · {esc(str(c['model'] or 'no model'))} "
+                  f"[dim]· {key_txt} · {tested}[/dim]")
+    console.print(f"  agent assessment: {'[green]ON[/green]' if c['agent_enabled'] else 'off'} "
+                  f"[dim]· {c['max_steps']} steps · {c['max_minutes']} min · {c['max_tokens']} tokens[/dim]")
+    console.print(f"  [dim]{esc(str(prov.get('privacy', '')))}[/dim]")
+
+
 # ─── /backup + /delete — project lifecycle ────────────────────────────
 
 def _backup(state: ReplState, args: list[str]) -> None:
@@ -2426,6 +2516,7 @@ SLASH_COMMANDS = {
     "mcp":       _mcp,
     "attack":    _attack,
     "assess":    _assess,
+    "llm":       _llm,
     "attribute": _attribute,
     "backup":    _backup,
     "delete":    _delete,
