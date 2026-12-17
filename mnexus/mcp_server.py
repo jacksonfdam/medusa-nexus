@@ -58,6 +58,7 @@ Then ask the assistant: "list every CRITICAL finding on PRJ-355151DF".
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
@@ -79,7 +80,16 @@ SERVER_NAME = "medusa-nexus"
 SERVER_VERSION = "0.1.0"
 
 
+# In-Nexus agent loop: scoped overrides so it reuses these handlers without touching process env.
+# Unset (None) means today's behaviour, byte for byte.
+_API_BASE_OVERRIDE: contextvars.ContextVar[str | None] = contextvars.ContextVar("mnexus_api_base", default=None)
+_AUTHOR_OVERRIDE: contextvars.ContextVar[str | None] = contextvars.ContextVar("mnexus_author", default=None)
+
+
 def _api_base() -> str:
+    override = _API_BASE_OVERRIDE.get()
+    if override:
+        return override.rstrip("/")
     return os.environ.get("MNEXUS_API_BASE", "http://127.0.0.1:8765").rstrip("/")
 
 
@@ -802,7 +812,7 @@ def _handle_submit_assessment(args: dict[str, Any]) -> dict[str, Any]:
     for k in ("finding_id", "verdict", "confidence", "evidence", "mitigation"):
         args[k]  # noqa: B018 - a missing required argument is a -32602, not a 422
     # The author is whoever the MCP client says it is — a label, set here, never by the caller.
-    body["author"] = f"mcp:{_CLIENT_NAME or 'unknown'}"
+    body["author"] = _AUTHOR_OVERRIDE.get() or f"mcp:{_CLIENT_NAME or 'unknown'}"
     status, resp = _api("POST", f"/v1/projects/{pid}/assessments", body=body)
     return {"status": status, "assessment": resp}
 
