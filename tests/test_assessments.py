@@ -110,3 +110,14 @@ def test_false_positive_finding_stays_in_collect_findings(tmp_path: Path) -> Non
     p = make_project(tmp_path, [make_finding()])
     submit(p, sub(verdict="false-positive"))
     assert [f.id for f in collect_findings(p)] == ["FND-1"]
+
+
+def test_resubmit_with_changed_confidence_or_opinion_is_a_new_record(tmp_path: Path) -> None:
+    p = make_project(tmp_path, [make_finding()])
+    first, _ = submit(p, sub(confidence=0.2))
+    second, created = submit(p, sub(confidence=0.95, severity_opinion="low", counter_evidence="new"))
+    assert created
+    assert second.id != first.id
+    assert finding_status(p, "FND-1").latest[-1].confidence == 0.95
+    _, replay = submit(p, sub(confidence=0.95, severity_opinion="low", counter_evidence="new"))
+    assert not replay

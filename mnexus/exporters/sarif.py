@@ -44,19 +44,25 @@ def _location(loc: str | None) -> list[dict[str, Any]]:
     return [{"physicalLocation": phys}]
 
 
-def _rule(group: FindingGroup, rule_id: str) -> dict[str, Any]:
+def _level(f: Finding, provenance: str) -> str:
+    # An agent's claim must not trip a severity gate until a tool or a human proves it.
+    return "note" if provenance == "agent-proposed" else _LEVEL[f.severity]
+
+
+def _rule(group: FindingGroup, rule_id: str, provenance: str) -> dict[str, Any]:
     rep = group.representative
     props: dict[str, Any] = {
         "tags": [t for t in ("security", group.category, rep.cwe_id, rep.owasp_mobile, rep.masvs) if t],
-        "security-severity": _SECURITY_SEVERITY[rep.severity],
     }
+    if provenance == "tool":
+        props["security-severity"] = _SECURITY_SEVERITY[rep.severity]
     return {
         "id": rule_id,
         "name": group.title,
         "shortDescription": {"text": group.title},
         "fullDescription": {"text": rep.description or group.title},
         "help": {"text": rep.remediation or "No remediation recorded by the engine."},
-        "defaultConfiguration": {"level": _LEVEL[rep.severity]},
+        "defaultConfiguration": {"level": _level(rep, provenance)},
         "properties": props,
     }
 
@@ -65,13 +71,22 @@ def _message(project: Project, f: Finding) -> str:
     st = finding_status(project, f.id)
     parts = [f.description or f.title, "", f"Mitigation: {f.remediation or 'no remediation recorded by the engine.'}"]
     for a in st.latest:
+        note = " (display-only, not suppressed)" if a.verdict.value == "false-positive" else ""
+        parts.append(f"Agent verdict ({a.author}): {a.verdict.value}{note}")
+    if st.disputed:
+        parts.append("DISPUTED: agents disagree on this finding.")
+    for a in st.latest:
         parts.append(f"Agent mitigation ({a.author}): {a.mitigation}")
     return "\n".join(parts)
 
 
-def _result(project: Project, f: Finding, group: FindingGroup, rule_id: str, rule_index: int, provenance: str) -> dict[str, Any]:
+def _result(project: Project, f: Finding, group: FindingGroup, rule_id: str, rule_index: int, provenance: str,
+            ordinal: int) -> dict[str, Any]:
     st = finding_status(project, f.id)
-    fp = hashlib.sha1(f"{group.group_id}|{f.location or ''}".encode()).hexdigest()  # noqa: S324 - fingerprint, not security
+    # group + location + evidence + the n-th identical twin: multi-dex APKs report the same
+    # pattern at the same "classes.dex", and GitHub folds equal fingerprints into one alert.
+    ev = hashlib.sha1(f.evidence.encode()).hexdigest()[:12]  # noqa: S324 - fingerprint, not security
+    fp = hashlib.sha1(f"{group.group_id}|{f.location or ''}|{ev}|{ordinal}".encode()).hexdigest()  # noqa: S324
     props: dict[str, Any] = {
         "findingId": f.id,
         "groupId": group.group_id,
@@ -93,7 +108,7 @@ def _result(project: Project, f: Finding, group: FindingGroup, rule_id: str, rul
     res: dict[str, Any] = {
         "ruleId": rule_id,
         "ruleIndex": rule_index,
-        "level": _LEVEL[f.severity],
+        "level": _level(f, provenance),
         "message": {"text": _message(project, f)},
         "partialFingerprints": {"mnexus/v1": fp},
         "properties": props,
@@ -117,10 +132,14 @@ def to_sarif(project: Project) -> dict[str, Any]:
         by_id.update({f.id: f for f in findings})
         for group in group_findings(findings):
             rule_id = f"{prefix}{group.category}/{group.group_id}"
-            rules.append(_rule(group, rule_id))
+            rules.append(_rule(group, rule_id, provenance))
             index = len(rules) - 1
+            seen: dict[tuple[str | None, str], int] = {}
             for fid in group.occurrence_ids:
-                results.append(_result(project, by_id[fid], group, rule_id, index, provenance))
+                f = by_id[fid]
+                key = (f.location, f.evidence)
+                seen[key] = seen.get(key, 0) + 1
+                results.append(_result(project, f, group, rule_id, index, provenance, seen[key]))
 
     return {
         "$schema": SCHEMA,

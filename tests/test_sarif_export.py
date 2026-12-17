@@ -139,3 +139,34 @@ def test_route_serves_sarif(env) -> None:  # noqa: F811
 def test_route_404_for_unknown_project(env) -> None:  # noqa: F811
     c, *_ = env
     assert c.get("/v1/projects/PRJ-NOPE/export/sarif").status_code == 404
+
+
+def test_agent_proposed_critical_does_not_trip_severity_gates(tmp_path: Path) -> None:
+    p = make_project(tmp_path)
+    submit(p, sub("new", new_finding=proposal(severity="critical", remediation="patch it")))
+    doc = to_sarif(p)
+    (res,) = _run(doc)["results"]
+    assert res["level"] == "note"
+    assert res["properties"]["severity"] == "critical"  # the agent's claim stays visible
+    (rule,) = _run(doc)["tool"]["driver"]["rules"]
+    assert "security-severity" not in rule["properties"]
+    assert rule["defaultConfiguration"]["level"] == "note"
+
+
+def test_occurrences_sharing_group_and_location_keep_distinct_fingerprints(tmp_path: Path) -> None:
+    fs = [make_finding(f"FND-{i}", title="MD5 hashing referenced", location="classes.dex") for i in range(3)]
+    fps = [r["partialFingerprints"]["mnexus/v1"] for r in _run(to_sarif(make_project(tmp_path, fs)))["results"]]
+    assert len(set(fps)) == 3
+    again = [r["partialFingerprints"]["mnexus/v1"] for r in _run(to_sarif(make_project(tmp_path, fs)))["results"]]
+    assert fps == again
+
+
+def test_message_says_what_the_agent_concluded(tmp_path: Path) -> None:
+    p = make_project(tmp_path, [make_finding()])
+    submit(p, sub(verdict="false-positive", author="a"))
+    submit(p, sub(verdict="confirmed-by-source", author="b"))
+    text = _run(to_sarif(p))["results"][0]["message"]["text"]
+    assert "Agent verdict (a): false-positive" in text
+    assert "not suppressed" in text
+    assert "Agent verdict (b): confirmed-by-source" in text
+    assert "DISPUTED" in text

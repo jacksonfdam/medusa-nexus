@@ -48,6 +48,9 @@ def _same(a: AgentAssessment, finding_id: str, sub: AssessmentSubmission) -> boo
         and a.verdict == sub.verdict
         and a.evidence == sub.evidence
         and a.mitigation == sub.mitigation
+        and a.confidence == sub.confidence
+        and a.counter_evidence == sub.counter_evidence
+        and a.severity_opinion == sub.severity_opinion
     )
 
 
