@@ -245,6 +245,11 @@ async def mcp_setup(agent: str, request: Request) -> dict[str, Any]:
     return mcp_config.setup_snippet(agent, api_base)
 
 
+from mnexus.llm.api import router as _llm_router  # noqa: E402  (LLM manager lives in its own module)
+
+app.include_router(_llm_router)
+
+
 # ─── projects ─────────────────────────────────────────────────────────────
 
 @app.get("/v1/projects")
