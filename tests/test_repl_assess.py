@@ -126,3 +126,24 @@ def test_unknown_subcommand_prints_usage(api) -> None:
 def test_api_error_is_reported_not_raised(api, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "_api_request", lambda *_a, **_k: (404, {"detail": "no project"}))
     assert "failed" in _run([])
+
+
+def test_bracketed_text_is_printed_literally_not_parsed_as_markup(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = json.loads(json.dumps(ASSESSMENTS))
+    body["assessments"][1]["mitigation"] = "Set android:exported=[false] and fix [/data/data/pkg] and [/]"
+    body["assessments"][1]["author"] = "evil[/dim]"
+    body["agent_findings"][0]["title"] = "[bold red]FAKE CONFIRMED[/bold red]"
+    monkeypatch.setattr(cli, "_require_server", lambda _s: True)
+    monkeypatch.setattr(cli, "_api_request", lambda *_a, **_k: (200, body))
+    out = _run([]).replace("\n", "")
+    assert "exported=[false]" in out
+    assert "[/data/data/pkg]" in out
+    assert "evil[/dim]" in out
+    assert "[bold red]FAKE CONFIRMED[/bold red]" in out
+
+
+def test_next_actions_text_is_escaped_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = {"actions": [{"kind": "assess_finding", "target": "[/]", "reason": "x [/bold]", "priority": 1, "tool": "t"}]}
+    monkeypatch.setattr(cli, "_require_server", lambda _s: True)
+    monkeypatch.setattr(cli, "_api_request", lambda *_a, **_k: (200, body))
+    assert "[/bold]" in _run(["next"]).replace("\n", "")

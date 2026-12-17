@@ -1888,19 +1888,22 @@ def _assess(state: ReplState, args: list[str]) -> None:
     if not _require_server(state):
         return
 
+    from rich.markup import escape as esc  # agent / APK text must never be parsed as rich markup
+
     route = {"show": "assessments", "next": "next-actions", "sarif": "export/sarif"}[sub]
     status, body = _api_request(state, "GET", f"/v1/projects/{project_id}/{route}")
     if status != 200 or not isinstance(body, dict):
         detail = body.get("detail", body) if isinstance(body, dict) else body
-        console.print(f"[red]assess {sub} failed[/red] [{status}] {str(detail)[:200]}")
+        console.print(f"[red]assess {sub} failed[/red] \\[{status}] {esc(str(detail)[:200])}")
         return
 
     if sub == "next":
         actions = body.get("actions", [])
         console.print(f"[bold]next actions[/bold] [dim]({len(actions)})[/dim]")
         for a in actions:
-            console.print(f"  [cyan]{a.get('priority', 0):>3}[/cyan] [white]{a.get('kind', '')}[/white] "
-                          f"{a.get('target', '')} [dim]— {a.get('reason', '')} → {a.get('tool', '')}[/dim]")
+            console.print(f"  [cyan]{a.get('priority', 0):>3}[/cyan] [white]{esc(str(a.get('kind', '')))}[/white] "
+                          f"{esc(str(a.get('target', '')))} "
+                          f"[dim]— {esc(str(a.get('reason', '')))} → {esc(str(a.get('tool', '')))}[/dim]")
         if not actions:
             console.print("[green]queue empty — nothing left for an agent to do.[/green]")
         return
@@ -1910,11 +1913,11 @@ def _assess(state: ReplState, args: list[str]) -> None:
 
         dest = Path(positional[1]) if len(positional) > 1 else Path(f"{project_id}.sarif")
         if dest.exists() and not force:
-            console.print(f"[red]{dest} exists[/red] — pass [bold]--force[/bold] to overwrite.")
+            console.print(f"[red]{esc(str(dest))} exists[/red] — pass [bold]--force[/bold] to overwrite.")
             return
         dest.write_text(json.dumps(body, indent=2), encoding="utf-8")
         n = sum(len(r.get("results", [])) for r in body.get("runs", []))
-        console.print(f"[green]wrote[/green] {dest} [dim]· SARIF {body.get('version')} · {n} result(s)[/dim]")
+        console.print(f"[green]wrote[/green] {esc(str(dest))} [dim]· SARIF {body.get('version')} · {n} result(s)[/dim]")
         return
 
     vcolor = {"confirmed-by-source": "red", "likely": "yellow", "false-positive": "green", "needs-human": "cyan"}
@@ -1925,16 +1928,16 @@ def _assess(state: ReplState, args: list[str]) -> None:
     for fid, st in statuses.items():
         head = st.get("headline") or "none"
         flag = " [red]DISPUTED[/red]" if st.get("disputed") else ""
-        console.print(f"  [white]{fid}[/white] [{vcolor.get(head, 'white')}]{head.upper()}[/{vcolor.get(head, 'white')}]{flag}"
+        console.print(f"  [white]{esc(str(fid))}[/white] [{vcolor.get(head, 'white')}]{esc(head.upper())}[/{vcolor.get(head, 'white')}]{flag}"
                       f" [dim]{st.get('assessors', 0)} assessor(s)[/dim]")
         for aid in st.get("latest", []):
             a = by_id.get(aid)
             if a:
-                console.print(f"    [dim]{a.get('author', '?')} · {a.get('verdict', '')} · "
+                console.print(f"    [dim]{esc(str(a.get('author', '?')))} · {esc(str(a.get('verdict', '')))} · "
                               f"{round(a.get('confidence', 0) * 100)}%[/dim]")
-                console.print(f"    [dim]fix:[/dim] {str(a.get('mitigation', ''))[:100]}")
+                console.print(f"    [dim]fix:[/dim] {esc(str(a.get('mitigation', ''))[:100])}")
     for f in body.get("agent_findings", []):
-        console.print(f"  [yellow]NEEDS PROOF[/yellow] {f.get('id', '')} [dim]{f.get('severity', '')} · {f.get('title', '')[:60]}[/dim]")
+        console.print(f"  [yellow]NEEDS PROOF[/yellow] {esc(str(f.get('id', '')))} [dim]{esc(str(f.get('severity', '')))} · {esc(str(f.get('title', ''))[:60])}[/dim]")
     if body.get("orphaned"):
         console.print(f"[dim]{len(body['orphaned'])} orphaned assessment(s) — their finding is gone (rescan).[/dim]")
 
