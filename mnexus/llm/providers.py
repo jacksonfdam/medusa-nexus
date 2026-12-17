@@ -46,3 +46,12 @@ PROVIDERS: dict[str, ProviderSpec] = dict([
 
 # Providers whose base URL the analyst may change (self-hosted or custom endpoints).
 URL_EDITABLE = frozenset({"ollama", "lmstudio", "custom"})
+
+# Provider list endpoints do not say who can call tools, so cloud providers ship a short list.
+# Easy to update: names only, every entry is a tool-capable chat model.
+CURATED: dict[str, list[str]] = {
+    "openai": ["gpt-4.1", "gpt-4.1-mini", "gpt-4o", "o4-mini"],
+    "anthropic": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+    "gemini": ["gemini-2.5-pro", "gemini-2.5-flash"],
+    "groq": ["llama-3.3-70b-versatile", "qwen/qwen3-32b"],
+}
