@@ -46,7 +46,7 @@ stored beside the tool's severity and never applied.
 MedusaNexus ships an MCP prompt, `audit_project`, that walks an agent through the loop:
 
 1. `get_next_actions` — a ranked queue: unassessed CRITICAL/HIGH findings first
-   (disputed ones stay), then exported components with no PoC, agent-proposed findings
+   (a disputed one drops to a low-priority `resolve_dispute` item: a human tie-breaks, agents skip it), then exported components with no PoC, agent-proposed findings
    with no second opinion, and native libraries never decompiled. Each item names the
    tool to call.
 2. Inspect with `get_finding`, `search_source`, `get_class_source`,
