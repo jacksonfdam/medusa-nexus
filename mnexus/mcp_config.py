@@ -39,10 +39,13 @@ TOOL_GROUPS: dict[str, str] = {
     "search_classes": "nav",
     "search_source": "nav",
     "get_manifest": "nav",
+    "get_native_function": "nav",
+    "search_native": "nav",
     # write — mutate workspace state / run pipelines
     "scan_apk": "write",
     "run_pipeline": "write",
     "analyze_native_lib": "write",
+    "decompile_native": "write",
     # attack — proactive exploitation
     "get_attack_plan": "read",
     "plan_attack": "write",
@@ -69,6 +72,9 @@ TOOL_ROUTES: dict[str, str] = {
     "scan_apk": "POST /v1/apks/upload",
     "run_pipeline": "POST /v1/pipelines/{name}/run",
     "analyze_native_lib": "GET /v1/projects/{id}/native/analyze",
+    "decompile_native": "POST /v1/projects/{id}/native/decompile",
+    "get_native_function": "GET /v1/projects/{id}/native/function",
+    "search_native": "GET /v1/projects/{id}/native/search",
     "get_attack_plan": "GET /v1/projects/{id}/attack",
     "plan_attack": "POST /v1/projects/{id}/attack/plan",
     "execute_attack": "POST /v1/projects/{id}/attack/execute",

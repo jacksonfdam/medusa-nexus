@@ -82,3 +82,12 @@ def test_setup_snippet_carries_api_base() -> None:
     assert ".cursor/mcp.json" in snip["config_file"]
     assert "http://127.0.0.1:8765" in snip["snippet"]
     assert "mcp-serve" in snip["snippet"]
+
+
+def test_native_tools_are_grouped_and_routed() -> None:
+    assert mc.TOOL_GROUPS["decompile_native"] == "write"
+    assert mc.TOOL_GROUPS["get_native_function"] == "nav"
+    assert mc.TOOL_GROUPS["search_native"] == "nav"
+    assert mc.TOOL_ROUTES["decompile_native"] == "POST /v1/projects/{id}/native/decompile"
+    assert mc.TOOL_ROUTES["get_native_function"] == "GET /v1/projects/{id}/native/function"
+    assert mc.TOOL_ROUTES["search_native"] == "GET /v1/projects/{id}/native/search"

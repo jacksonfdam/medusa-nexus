@@ -114,7 +114,7 @@ The doctor walks every registered engine and prints a status row per row:
    adb                ● OK     34.0.5    /usr/local/bin/adb
    jadx               ● OK     1.5.0     /Users/.../tools/jadx
    apktool            ● OK     2.9.3     /Users/.../tools/apktool
-   ghidra             ● OK     11.1.2    /Users/.../tools/ghidra_11.1.2_PUBLIC
+   ghidra             ● OK     12.2      /Users/.../tools/ghidra
    mobsf              ● OK     4.0.6     http://localhost:8000
    frida              ● OK     16.4.10
    burp               ● MISS             MNEXUS_BURP_API_KEY not set
@@ -173,8 +173,10 @@ scripts/setup.sh        # idempotent — only re-installs what changed
 ```
 
 The installer skips engines that are already at the right version.
-Ghidra and the JADX release tarball are pinned to specific versions
-in the script header — bumping the floor requires a manual edit.
+Ghidra defaults to the latest GitHub release (pin one with
+`GHIDRA_VERSION=X.Y.Z`). Ghidra 12.2 needs **JDK 25+**: the installer
+checks `java -version` first and skips Ghidra with a hint when the JDK is
+older. `mnexus doctor` reports the real Ghidra version and flags an old JDK.
 
 ## Uninstall
 

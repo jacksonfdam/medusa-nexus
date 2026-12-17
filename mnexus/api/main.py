@@ -18,16 +18,24 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from mnexus.config import NexusConfig
 from mnexus.core.orchestrator import MedusaNexus
+from mnexus.engines.ghidra_engine import GhidraRunError
+from mnexus.engines.ghidra_export import search_functions
 from mnexus.engines.vphone_engine import VPhoneEngine
 from mnexus.intelligence.correlator import FindingCorrelator
 from mnexus.intelligence.hook_generator import HookGenerator
+from mnexus.intelligence.native_store import (
+    load_export,
+    lock_for,
+    safe_lib_path,
+    save_export,
+)
 from mnexus.models.finding import FindingCategory, Severity
 from mnexus.models.project import Project
 from mnexus.reporting.generator import ReportFormat, ReportGenerator, ReportTemplate
@@ -3840,7 +3848,6 @@ async def project_native_analyze(project_id: str, lib: str) -> dict[str, Any]:
     when the file can't be read.
     """
     import tempfile
-    import zipfile
 
     p = _require_project(project_id)
     nexus: MedusaNexus = app.state.nexus
@@ -3848,18 +3855,7 @@ async def project_native_analyze(project_id: str, lib: str) -> dict[str, Any]:
     if ghidra is None:
         raise HTTPException(503, "ghidra engine not registered")
 
-    apk_path = p.apk_path if isinstance(p.apk_path, Path) else Path(str(p.apk_path))
-    if not apk_path.exists():
-        raise HTTPException(410, f"APK no longer present at {apk_path} — re-import.")
-
-    try:
-        with zipfile.ZipFile(apk_path) as zf:
-            try:
-                blob = zf.read(lib)
-            except KeyError as exc:
-                raise HTTPException(404, f"binary not in archive: {lib}") from exc
-    except zipfile.BadZipFile as exc:
-        raise HTTPException(500, f"archive is not a zip: {exc}") from exc
+    blob = _read_archive_member(p, lib)
 
     # analyze_native_lib reads from disk — drop the blob to a temp file
     # so we don't have to add a second entry-point. The temp file dies
@@ -3873,6 +3869,119 @@ async def project_native_analyze(project_id: str, lib: str) -> dict[str, Any]:
     result["project_id"] = p.id
     result["lib"] = lib
     return result
+
+
+def _read_archive_member(p: Project, lib: str) -> bytes:
+    """Bytes of one zip-internal binary from the project's APK/IPA. 410/404/500 on failure."""
+    import zipfile
+
+    apk_path = p.apk_path if isinstance(p.apk_path, Path) else Path(str(p.apk_path))
+    if not apk_path.exists():
+        raise HTTPException(410, f"APK no longer present at {apk_path} — re-import.")
+    try:
+        with zipfile.ZipFile(apk_path) as zf:
+            try:
+                return zf.read(lib)
+            except KeyError as exc:
+                raise HTTPException(404, f"binary not in archive: {lib}") from exc
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(500, f"archive is not a zip: {exc}") from exc
+
+
+def _checked_lib(lib: str) -> str:
+    """400 on any lib path that is not a clean zip-internal relative path."""
+    try:
+        return safe_lib_path(lib)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _native_hint(project_id: str, lib: str) -> str:
+    return f"POST /v1/projects/{project_id}/native/decompile?lib={lib}"
+
+
+@app.post("/v1/projects/{project_id}/native/decompile")
+async def project_native_decompile(
+    project_id: str, lib: str, timeout_s: int = Query(600, ge=30, le=3600)
+) -> dict[str, Any]:
+    """Decompile ONE native binary through Ghidra headless — lazy, cached, one run per binary.
+
+    400 bad ``lib`` · 404 unknown project/binary · 503 Ghidra not ready ·
+    504 Ghidra timed out · 502 any other Ghidra failure. ``timeout_s`` (30–3600, default 600)
+    is the hard cap; the script stops itself at ~85% of it and returns a partial export. A cached export is
+    reused; concurrent callers for the same binary share a single run.
+    """
+    import tempfile
+
+    p = _require_project(project_id)
+    lib = _checked_lib(lib)
+    nexus: MedusaNexus = app.state.nexus
+    ghidra = nexus.engines.get("ghidra")
+    if ghidra is None:
+        raise HTTPException(503, "ghidra engine not registered")
+    workspace = nexus.config.workspace
+
+    async with lock_for(p.id, lib):
+        export = await asyncio.to_thread(load_export, workspace, p.id, lib)
+        if export is None:
+            blob = await asyncio.to_thread(_read_archive_member, p, lib)
+            work_dir = workspace / p.id / "ghidra" / "work"
+            work_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(suffix=Path(lib).suffix, delete=True) as tf:
+                tf.write(blob)
+                tf.flush()
+                try:
+                    export = await ghidra.decompile_native_lib(  # type: ignore[attr-defined]
+                        Path(tf.name), lib_name=lib, work_dir=work_dir, timeout_s=timeout_s
+                    )
+                except GhidraRunError as exc:
+                    msg = str(exc)
+                    code = 503 if "not ready" in msg else 504 if "timed out" in msg else 502
+                    raise HTTPException(code, msg) from exc
+            await asyncio.to_thread(save_export, workspace, p.id, lib, export)
+
+    return {
+        "state": "ready", "project_id": p.id, "lib": lib,
+        "functions": len(export.functions), "strings": len(export.strings),
+        "note": export.note,
+    }
+
+
+@app.get("/v1/projects/{project_id}/native/function")
+async def project_native_function(project_id: str, lib: str, name: str) -> dict[str, Any]:
+    """One decompiled function by exact name. ``state: none`` + a hint when not decompiled yet."""
+    p = _require_project(project_id)
+    lib = _checked_lib(lib)
+    nexus: MedusaNexus = app.state.nexus
+    export = await asyncio.to_thread(load_export, nexus.config.workspace, p.id, lib)
+    if export is None:
+        return {"state": "none", "lib": lib, "hint": _native_hint(p.id, lib)}
+    for f in export.functions:
+        if f.name == name:
+            return {
+                "state": "ready", "lib": lib, "note": export.note,
+                "function": {
+                    "name": f.name, "address": f.address, "decompiled": f.decompiled,
+                    "callers": list(f.callers), "callees": list(f.callees),
+                },
+            }
+    raise HTTPException(404, f"no function named {name!r} in {lib}")
+
+
+@app.get("/v1/projects/{project_id}/native/search")
+async def project_native_search(project_id: str, lib: str, q: str, limit: int = 50) -> dict[str, Any]:
+    """Name/body search over a decompiled binary. Hits carry no bodies — fetch with /native/function."""
+    p = _require_project(project_id)
+    lib = _checked_lib(lib)
+    nexus: MedusaNexus = app.state.nexus
+    export = await asyncio.to_thread(load_export, nexus.config.workspace, p.id, lib)
+    if export is None:
+        return {"state": "none", "lib": lib, "hits": [], "hint": _native_hint(p.id, lib)}
+    hits = search_functions(export, q, limit=max(1, min(limit, 200)))
+    return {
+        "state": "ready", "lib": lib, "note": export.note,
+        "hits": [{"name": f.name, "address": f.address} for f in hits],
+    }
 
 
 async def _gather_live_evidence(

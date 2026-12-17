@@ -79,7 +79,7 @@ Dry-run by default, confirm-gated in the web UI (the **ATTACK** project tab). Wa
 
 ### MCP — drive a full inspection from your AI assistant
 
-`mnexus mcp-serve` now ships **read + write + code-navigation** tools. The write set (`scan_apk`, `run_pipeline`, `analyze_native_lib`) lets Claude Desktop / Cursor / Zed run a full APK ingest → pipeline → finding walkthrough from a single prompt; the code-navigation set (`decompile_project`, `get_class_source`, `search_classes`, `search_source`, `get_manifest`) lets the assistant read the decompiled source itself — the jadx-mcp-server workflow without a running jadx GUI. A **control-plane panel** (`#/mcp`, or `/mcp` in the REPL) governs which tools the driver may expose, shows a live connection dot, and hands you paste-ready setup for Claude Desktop / Cursor / Zed. Wire-up + tool reference + agentic loop example in [`docs-site/content/integrations/mcp.mdx`](docs-site/content/integrations/mcp.mdx).
+`mnexus mcp-serve` now ships **read + write + code-navigation** tools. The write set (`scan_apk`, `run_pipeline`, `analyze_native_lib`) lets Claude Desktop / Cursor / Zed run a full APK ingest → pipeline → finding walkthrough from a single prompt; the code-navigation set (`decompile_project`, `get_class_source`, `search_classes`, `search_source`, `get_manifest`, plus `decompile_native`, `get_native_function`, `search_native` for Ghidra-decompiled native code) lets the assistant read the decompiled source itself — the jadx-mcp-server workflow without a running jadx GUI. A **control-plane panel** (`#/mcp`, or `/mcp` in the REPL) governs which tools the driver may expose, shows a live connection dot, and hands you paste-ready setup for Claude Desktop / Cursor / Zed. Wire-up + tool reference + agentic loop example in [`docs-site/content/integrations/mcp.mdx`](docs-site/content/integrations/mcp.mdx).
 
 ## Requirements
 
@@ -118,7 +118,7 @@ What the script does:
 2. Creates `.venv/` and installs `mnexus` in editable mode with dev extras.
 3. Installs `adb`, `jadx`, `apktool`, `ripgrep` via `brew` (macOS) or `apt-get` + GitHub releases (Linux). `ripgrep` is optional — arms the LibraryAttributionAudit fast path; without it attribution falls back to a bytes-based Python locator.
 4. Clones `ch0pin/medusa` and `ch0pin/Stheno` into `~/.mnexus/tools/`.
-5. *(full mode)* Downloads Ghidra (v11.1.2 by default, override with `GHIDRA_VERSION=`).
+5. *(full mode)* Downloads Ghidra (latest release — 12.2 at time of writing, needs JDK 25+; override with `GHIDRA_VERSION=`). Native binaries decompile lazily, one at a time, via `/native decompile <lib>` or the `decompile_native` MCP tool.
 6. *(full mode)* Pulls the MobSF docker image.
 7. *(full mode)* Stages `frida-server` for the connected device's ABI at `/data/local/tmp/frida-server`.
 8. Writes `~/.mnexus/env.sh` with every `MNEXUS_*` path + URL the Python package expects.

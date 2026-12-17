@@ -20,6 +20,9 @@ What the assistant can do once wired:
   * ``decompile_project``    — materialise the jadx / apktool source tree
   * ``get_class_source``     — read one class body by fully-qualified name
   * ``search_classes``       — list / filter decompiled classes by fqcn
+  * ``decompile_native``     — Ghidra-decompile ONE native binary (lazy, cached)
+  * ``get_native_function``  — read one decompiled native function
+  * ``search_native``        — search a decompiled native binary
   * ``search_source``        — grep the decompiled workspace for a string
   * ``get_manifest``         — decoded AndroidManifest.xml / Info.plist
   * ``plan_attack``          — build the offline exploitation plan (PoCs)
@@ -499,6 +502,60 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["project_id", "lib_path"],
         },
     },
+    {
+        "name": "decompile_native",
+        "description": (
+            "Decompile ONE native binary (a .so or Mach-O inside the APK/IPA) with Ghidra "
+            "headless so get_native_function / search_native have code to read. Lazy and "
+            "cached: the first call can take minutes, later calls return at once. 503 when "
+            "Ghidra 12.2 + JDK 25 are not installed (the string scanner still works via "
+            "analyze_native_lib); 504 on timeout."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "lib":        {"type": "string", "description": "zip-internal path, e.g. lib/arm64-v8a/libtarget.so"},
+                "timeout_s":  {"type": "integer", "description": "hard cap in seconds (30-3600, default 600); huge libraries may need more. Past ~85% of it the export is returned partial, with a note."},
+            },
+            "required": ["project_id", "lib"],
+        },
+    },
+    {
+        "name": "get_native_function",
+        "description": (
+            "Read one decompiled native function (C pseudocode, callers, callees) by exact "
+            "name, e.g. Java_com_target_Crypto_encrypt. Returns state 'none' plus the "
+            "decompile_native trigger when the binary has not been decompiled yet."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "lib":        {"type": "string"},
+                "name":       {"type": "string", "description": "exact function name"},
+            },
+            "required": ["project_id", "lib", "name"],
+        },
+    },
+    {
+        "name": "search_native",
+        "description": (
+            "Case-insensitive search over a decompiled native binary's function names and "
+            "bodies. Hits are name + address only — fetch the body with get_native_function. "
+            "Returns state 'none' until decompile_native has run for that binary."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "lib":        {"type": "string"},
+                "query":      {"type": "string"},
+                "limit":      {"type": "integer", "default": 50},
+            },
+            "required": ["project_id", "lib", "query"],
+        },
+    },
 ]
 
 
@@ -678,6 +735,35 @@ def _handle_analyze_native_lib(args: dict[str, Any]) -> dict[str, Any]:
     return {"status": status, "analysis": body}
 
 
+def _handle_decompile_native(args: dict[str, Any]) -> dict[str, Any]:
+    pid = urllib.parse.quote(args["project_id"])
+    params: dict[str, Any] = {"lib": args["lib"]}
+    if args.get("timeout_s"):
+        params["timeout_s"] = args["timeout_s"]
+    qs = "?" + urllib.parse.urlencode(params)
+    # Ghidra headless on a big .so can run for minutes — outlast the engine's own cap.
+    http_timeout = float(args.get("timeout_s") or 600) + 120.0
+    status, body = _api("POST", f"/v1/projects/{pid}/native/decompile{qs}", timeout=http_timeout)
+    return {"status": status, "native": body}
+
+
+def _handle_get_native_function(args: dict[str, Any]) -> dict[str, Any]:
+    pid = urllib.parse.quote(args["project_id"])
+    qs = "?" + urllib.parse.urlencode({"lib": args["lib"], "name": args["name"]})
+    status, body = _api("GET", f"/v1/projects/{pid}/native/function{qs}")
+    return {"status": status, "native": body}
+
+
+def _handle_search_native(args: dict[str, Any]) -> dict[str, Any]:
+    pid = urllib.parse.quote(args["project_id"])
+    params: dict[str, Any] = {"lib": args["lib"], "q": args["query"]}
+    if args.get("limit"):
+        params["limit"] = args["limit"]
+    qs = "?" + urllib.parse.urlencode(params)
+    status, body = _api("GET", f"/v1/projects/{pid}/native/search{qs}")
+    return {"status": status, "native": body}
+
+
 _HANDLERS = {
     "list_projects":       _handle_list_projects,
     "get_project":         _handle_get_project,
@@ -696,6 +782,10 @@ _HANDLERS = {
     "search_classes":      _handle_search_classes,
     "search_source":       _handle_search_source,
     "get_manifest":        _handle_get_manifest,
+    # native code — Ghidra headless, lazy per binary
+    "decompile_native":    _handle_decompile_native,
+    "get_native_function": _handle_get_native_function,
+    "search_native":       _handle_search_native,
     # write tools — let the assistant drive a full inspection
     "scan_apk":            _handle_scan_apk,
     "run_pipeline":        _handle_run_pipeline,

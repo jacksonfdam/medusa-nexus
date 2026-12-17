@@ -15,7 +15,7 @@
 #
 # Environment overrides:
 #   MNEXUS_HOME        default $HOME/.mnexus
-#   GHIDRA_VERSION     default 11.1.2 (see GHIDRA_RELEASES below)
+#   GHIDRA_VERSION     default latest GitHub release (12.2 needs JDK 25+)
 #   FRIDA_VERSION      default latest release (queried from GitHub)
 #   NO_COLOR=1         disable ANSI output
 
@@ -211,12 +211,31 @@ install_jadx_from_release() {
 }
 
 # ─── Ghidra (optional: --minimal skips) ───────────────────────────────────
+# Ghidra 12.2 refuses to start below JDK 25. Print the major version of the
+# `java` on PATH (handles the legacy "1.8" scheme), or nothing when absent.
+GHIDRA_MIN_JAVA=25
+java_major_version() {
+    command -v java >/dev/null 2>&1 || return 0
+    java -version 2>&1 | head -1 \
+        | sed -nE 's/.*version "([0-9]+)(\.([0-9]+))?.*/\1 \3/p' \
+        | awk '{ if ($1 == 1 && $2 != "") print $2; else print $1 }'
+}
+
 install_ghidra() {
     local target="$MNEXUS_TOOLS/ghidra"
 
     if [[ -x "$target/support/analyzeHeadless" ]]; then
         step "Ghidra already installed"
         ok "$target"
+        return 0
+    fi
+
+    local jmajor; jmajor="$(java_major_version)"
+    if [[ -z "$jmajor" || "$jmajor" -lt "$GHIDRA_MIN_JAVA" ]]; then
+        local found="no java"
+        [[ -n "$jmajor" ]] && found="java $jmajor"
+        warn "Ghidra needs JDK ${GHIDRA_MIN_JAVA}+ — found ${found}. Skipping Ghidra."
+        hint "install a newer JDK (e.g. 'brew install openjdk@25'), then re-run scripts/setup.sh"
         return 0
     fi
 

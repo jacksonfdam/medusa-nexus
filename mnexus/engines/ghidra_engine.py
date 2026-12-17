@@ -12,11 +12,21 @@ Mach-O magic (FE ED FA CE/CF or CA FE BA BE) → iOS-flavoured patterns.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+import shutil
+import uuid
 import zipfile
 from pathlib import Path
 
 from mnexus.engines.base import AnalysisContext, BaseEngine, EngineStatus
+from mnexus.engines.ghidra_export import NativeExport, parse_export
+from mnexus.engines.ghidra_install import (
+    GHIDRA_MIN_JAVA,
+    ghidra_version,
+    java_major,
+    kill_process_group,
+)
 from mnexus.models.attack_surface import CryptoOperation
 from mnexus.models.finding import Finding, FindingCategory, Severity
 
@@ -67,6 +77,14 @@ def _binary_format(blob: bytes) -> str:
     return "unknown"
 
 
+_EXPORT_SCRIPT = Path(__file__).parent / "ghidra_scripts" / "ExportNative.java"
+_ANALYSIS_TIMEOUT_PER_FILE_S = 600
+
+
+class GhidraRunError(RuntimeError):
+    """analyzeHeadless could not produce a usable export (not ready, failed, timed out, bad JSON)."""
+
+
 class GhidraEngine(BaseEngine):
     """Drives `analyzeHeadless` against every `.so` shipped in the APK.
 
@@ -99,10 +117,21 @@ class GhidraEngine(BaseEngine):
                 path=str(self.config.ghidra_path),
                 message="analyzeHeadless not found under support/. Broken install?",
             )
+        version = ghidra_version(self.config.ghidra_path)
+        java = await java_major()
+        if java is None or java < GHIDRA_MIN_JAVA:
+            found = f"java {java}" if java is not None else "no java"
+            return EngineStatus(
+                name=self.name,
+                installed=False,
+                version=version,
+                path=str(self.config.ghidra_path),
+                message=f"ghidra {version or '?'} needs JDK {GHIDRA_MIN_JAVA}+ — found {found}. Install a newer JDK.",
+            )
         return EngineStatus(
             name=self.name,
             installed=True,
-            version="headless",
+            version=version or "unknown",
             path=str(self.config.ghidra_path),
             message="ready to dissect native blobs",
         )
@@ -384,6 +413,74 @@ class GhidraEngine(BaseEngine):
             "hardcoded_keys": _extract_aiza_keys(data),
             "crypto_operations": [c.model_dump(mode="json") if hasattr(c, "model_dump") else dict(c.__dict__) for c in crypto_ops],
         }
+
+    def build_headless_command(
+        self, binary: Path, project_dir: Path, out_json: Path, budget_s: int = 510
+    ) -> list[str]:
+        """analyzeHeadless argv: import one binary, analyse, run the export script, drop the project.
+
+        ``budget_s`` is the script's own wall-clock budget; past it the script writes a
+        partial export with a note instead of being killed with nothing to show.
+        """
+        assert self.config.ghidra_path is not None  # callers gate on health_check
+        return [
+            str(self.config.ghidra_path / "support" / "analyzeHeadless"),
+            str(project_dir), "mnexus",
+            "-import", str(binary),
+            "-analysisTimeoutPerFile", str(_ANALYSIS_TIMEOUT_PER_FILE_S),
+            "-scriptPath", str(_EXPORT_SCRIPT.parent),
+            "-postScript", str(_EXPORT_SCRIPT), str(out_json), str(budget_s),
+            "-deleteProject",
+        ]
+
+    async def _run_headless(self, cmd: list[str]) -> int:
+        """Run analyzeHeadless, return its exit code. Cancellation (timeout) kills the whole process group."""
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,  # own process group, so the JVM grandchild dies with the wrapper
+        )
+        try:
+            return await proc.wait()
+        except asyncio.CancelledError:
+            await kill_process_group(proc)
+            raise
+
+    async def decompile_native_lib(
+        self, binary: Path, *, lib_name: str, work_dir: Path, timeout_s: float = 600
+    ) -> NativeExport:
+        """Decompile ONE binary through analyzeHeadless and return its bounded export.
+
+        ``lib_name`` is the zip-internal path and becomes ``export.lib``. The temp
+        Ghidra project lives under ``work_dir`` and is removed on every exit path.
+        """
+        status = await self.health_check()
+        if not status.installed:
+            raise GhidraRunError(f"ghidra not ready: {status.message}")
+
+        run_dir = work_dir / f"run-{uuid.uuid4().hex[:8]}"
+        out_json = run_dir / "export.json"
+        project_dir = run_dir / "proj"
+        project_dir.mkdir(parents=True)
+        try:
+            # Leave headroom under the hard timeout so a slow binary yields a partial export.
+            budget_s = max(10, int(timeout_s * 0.85))
+            cmd = self.build_headless_command(binary, project_dir, out_json, budget_s=budget_s)
+            try:
+                rc = await asyncio.wait_for(self._run_headless(cmd), timeout=timeout_s)
+            except TimeoutError as exc:
+                raise GhidraRunError(f"analyzeHeadless timed out after {timeout_s}s") from exc
+            if rc != 0:
+                raise GhidraRunError(f"analyzeHeadless exited {rc}")
+            if not out_json.exists():
+                raise GhidraRunError("analyzeHeadless finished but wrote no export")
+            try:
+                raw = json.loads(out_json.read_text(encoding="utf-8"))
+                raw["lib"] = lib_name
+                return parse_export(raw)
+            except (ValueError, TypeError) as exc:  # JSONDecodeError is a ValueError
+                raise GhidraRunError(f"invalid export from post-script: {exc}") from exc
+        finally:
+            shutil.rmtree(run_dir, ignore_errors=True)
 
     async def _run(self, cmd: list[str]) -> str:
         proc = await asyncio.create_subprocess_exec(
