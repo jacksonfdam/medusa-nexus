@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from mnexus.models.assessment import AgentAssessment
 from mnexus.models.attack_surface import AttackSurface
 from mnexus.models.exploit import ExploitAttempt
 from mnexus.models.finding import Finding
@@ -46,6 +47,14 @@ class Project(BaseModel):
     exploit_attempts: list[ExploitAttempt] = Field(
         default_factory=list,
         description="Proactive attack plan — PoCs + PROVABLE/CONFIRMED verdicts per finding.",
+    )
+    assessments: list[AgentAssessment] = Field(
+        default_factory=list,
+        description="Agent opinions on findings. Display-only: they never alter tool results.",
+    )
+    agent_findings: list[Finding] = Field(
+        default_factory=list,
+        description="Findings an agent proposed. Excluded from tool-proven totals; NEEDS PROOF.",
     )
 
     @property
