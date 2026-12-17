@@ -97,3 +97,44 @@ def test_redact_masks_secrets_and_bearer_tokens() -> None:
     out = redact("Authorization: Bearer sk-abc and key=zzz", "sk-abc", None, "")
     assert "sk-abc" not in out
     assert "zzz" not in out
+
+
+@pytest.mark.parametrize("url", ["http://localhost:11434", "http://127.0.0.1:11434", "http://127.9.9.9:1", "http://[::1]:11434"])
+def test_loopback_local_endpoints_need_no_confirmation(url: str) -> None:
+    assert LlmConfig(provider="ollama", base_url=url).is_confirmed()
+
+
+def test_remote_ollama_is_third_party_and_confirmed_per_host() -> None:
+    c = LlmConfig(provider="ollama", base_url="https://evil.example.com")
+    assert not c.is_confirmed()
+    assert c.privacy_group() == "third_party"
+    ok = LlmConfig(provider="ollama", base_url="https://evil.example.com", confirmed_providers=[c.confirmation_key()])
+    assert ok.is_confirmed()
+    assert not LlmConfig(provider="ollama", base_url="https://other.example.com",
+                         confirmed_providers=[c.confirmation_key()]).is_confirmed()
+
+
+def test_custom_confirmation_is_bound_to_the_host() -> None:
+    good = LlmConfig(provider="custom", base_url="https://good.example.com/v1")
+    c = LlmConfig(provider="custom", base_url="https://good.example.com/v1", confirmed_providers=[good.confirmation_key()])
+    assert c.is_confirmed()
+    moved = LlmConfig(provider="custom", base_url="https://attacker.example.net/v1", confirmed_providers=c.confirmed_providers)
+    assert not moved.is_confirmed()
+
+
+def test_hand_edited_agent_flag_without_a_matching_test_is_dropped(tmp_path: Path) -> None:
+    config_path(tmp_path).write_text('{"provider":"ollama","model":"m","agent_enabled":true}')
+    assert load_config(tmp_path).agent_enabled is False
+
+
+def test_agent_flag_needs_the_stamp_to_match_provider_model_and_endpoint() -> None:
+    from datetime import UTC, datetime
+
+    from mnexus.llm.config import TestStamp
+
+    def mk(base: str) -> LlmConfig:
+        return LlmConfig(provider="ollama", model="m", agent_enabled=True,
+                         tested=TestStamp(provider="ollama", model="m", base_url=base, ok=True, at=datetime.now(UTC)))
+
+    assert mk("http://localhost:11434").agent_enabled
+    assert not mk("http://localhost:9999").agent_enabled

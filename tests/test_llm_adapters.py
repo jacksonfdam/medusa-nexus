@@ -25,7 +25,8 @@ def transport(handler, seen: list[httpx.Request] | None = None) -> httpx.MockTra
 
 
 def confirmed(provider: str, **kw) -> LlmConfig:
-    return LlmConfig(provider=provider, confirmed_providers=[provider], **kw)
+    cfg = LlmConfig(provider=provider, **kw)
+    return cfg.model_copy(update={"confirmed_providers": [cfg.confirmation_key()]})
 
 
 async def test_ollama_lists_models_with_capabilities() -> None:
@@ -200,7 +201,7 @@ def test_factory_needs_a_key_for_cloud_but_not_local(monkeypatch: pytest.MonkeyP
         make_provider(confirmed("openai"))
     assert e.value.status == 401
     make_provider(LlmConfig())
-    make_provider(LlmConfig(provider="custom", base_url="http://x:1/v1", confirmed_providers=["custom"]))
+    make_provider(confirmed("custom", base_url="http://x:1/v1"))
 
 
 async def test_local_providers_send_no_auth_header() -> None:
@@ -216,3 +217,24 @@ async def test_custom_base_url_joins_chat_path_once() -> None:
     with pytest.raises(ProviderError):
         await make_provider(cfg, transport=transport(lambda r: httpx.Response(500, text="x"), seen)).chat([], TOOLS, model="m")
     assert seen[0].url.path == "/v1/chat/completions"
+
+
+async def test_ollama_show_calls_run_concurrently_but_bounded() -> None:
+    import asyncio
+
+    live = peak = 0
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal live, peak
+        if req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": f"m{i}:13b", "size": 1} for i in range(40)]})
+        live += 1
+        peak = max(peak, live)
+        await asyncio.sleep(0.01)
+        live -= 1
+        return httpx.Response(200, json={"capabilities": ["tools"]})
+
+    got = await make_provider(LlmConfig(), transport=httpx.MockTransport(handler)).list_models()
+    assert len(got) == 40
+    assert all(m.tools for m in got)
+    assert 1 < peak <= 8

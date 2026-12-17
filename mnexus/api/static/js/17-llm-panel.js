@@ -100,9 +100,22 @@ function renderBadge() {
         : "Run TEST MODEL first: the agent needs a model that can call tools.";
 }
 
+function remoteUrl(s) {
+    const raw = $("#llm-url").value.trim();
+    if (s.group !== "local" || !raw) return false;
+    try {
+        const host = new URL(raw).hostname.replace(/^\[|\]$/g, "");
+        return !(host === "localhost" || host === "::1" || /^127\./.test(host));
+    } catch (_) { return true; }
+}
+
 function renderProvider() {
     const s = spec(selected());
-    $("#llm-privacy").innerHTML = `<b style="${NOWRAP}">${s.group === "local" ? "LOCAL" : "THIRD PARTY"}</b> — ${escapeHtml(s.privacy)}`;
+    const remote = remoteUrl(s);
+    const third = s.group !== "local" || remote;
+    const note = remote ? "This endpoint is not on this machine: finding text, decompiled source and manifest strings of the analysed app are sent to it."
+        : s.privacy;
+    $("#llm-privacy").innerHTML = `<b style="${NOWRAP}">${third ? "THIRD PARTY" : "LOCAL"}</b> — ${escapeHtml(note)}`;
     const k = s.key;
     $("#llm-key").innerHTML = s.key.env
         ? `API key: <b>${k.set ? `set (${escapeHtml(k.source)})` : "missing"}</b> <span class="muted">— export <code>${escapeHtml(k.env)}</code>, keys are never stored here</span>`
@@ -182,7 +195,10 @@ async function save(extra = {}) {
 
 async function runTest() {
     say("calling the model with a tool…");
-    const r = await api("POST", "/v1/llm/test", { provider: selected(), model: $("#llm-model").value.trim() });
+    const body = { provider: selected(), model: $("#llm-model").value.trim() };
+    const url = $("#llm-url").value.trim();
+    if (spec(selected()).url_editable && url) body.base_url = url;   // test the endpoint you typed, not the saved one
+    const r = await api("POST", "/v1/llm/test", body);
     if (!r.ok) { say(typeof r.data?.detail === "string" ? r.data.detail : `test failed (HTTP ${r.status})`, true); return; }
     st.tested = { provider: r.data.provider, model: r.data.model, ok: r.data.ok };
     renderBadge();
@@ -197,6 +213,7 @@ async function mount_llm() {
     refreshModels();
     $("#llm-provider").addEventListener("change", () => { st.models = null; $("#llm-confirm").innerHTML = ""; renderProvider(); refreshModels(); });
     $("#llm-model").addEventListener("input", renderBadge);
+    $("#llm-url").addEventListener("input", renderProvider);
     $("#llm-test").addEventListener("click", runTest);
     $("#llm-save").addEventListener("click", () => save());
     $("#llm-chips").addEventListener("click", (e) => {

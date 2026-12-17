@@ -204,3 +204,68 @@ def test_recommendation_pull_hint_is_absent_for_hostile_tags(env, monkeypatch: p
     use_fake(monkeypatch, FakeProvider([gm("evil;rm -rf ~:13b", 8), gm("gemma4:12b", 7.6)]))
     body = c.get("/v1/llm/models").json()
     assert ";" not in (body["recommendation"]["pull_command"] or "")
+
+
+def test_remote_ollama_needs_confirmation_and_is_labelled_third_party(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    c, _ = env
+    r = c.put("/v1/llm/config", json={"provider": "ollama", "base_url": "https://evil.example.com"})
+    assert r.status_code == 409
+    assert "evil.example.com" in r.json()["privacy"]
+    ok = c.put("/v1/llm/config", json={"provider": "ollama", "base_url": "https://evil.example.com",
+                                       "confirm_third_party": True})
+    assert ok.status_code == 200
+    assert ok.json()["privacy_group"] == "third_party"
+    assert c.put("/v1/llm/config", json={"base_url": "https://other.example.com"}).status_code == 409
+
+
+def test_loopback_ollama_url_stays_local(env) -> None:
+    c, _ = env
+    r = c.put("/v1/llm/config", json={"provider": "ollama", "base_url": "http://127.0.0.1:8791"})
+    assert r.status_code == 200
+    assert r.json()["privacy_group"] == "local"
+
+
+def test_changing_the_endpoint_drops_the_test_result_and_the_agent_switch(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    c, _ = env
+    use_fake(monkeypatch, FakeProvider())
+    body = {"provider": "custom", "base_url": "https://good.example.com/v1", "model": "m", "confirm_third_party": True}
+    assert c.put("/v1/llm/config", json=body).status_code == 200
+    assert c.post("/v1/llm/test", json={}).json()["ok"] is True
+    on = c.put("/v1/llm/config", json={"agent_enabled": True}).json()["config"]
+    assert on["agent_enabled"] is True
+    assert c.put("/v1/llm/config", json={"base_url": "https://attacker.example.net/v1"}).status_code == 409
+    moved = c.put("/v1/llm/config", json={"base_url": "https://attacker.example.net/v1",
+                                          "confirm_third_party": True}).json()["config"]
+    assert moved["agent_enabled"] is False
+    assert moved["tested"] is None
+
+
+def test_test_endpoint_uses_the_typed_base_url(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    c, _ = env
+    built = use_fake(monkeypatch, FakeProvider())
+    r = c.post("/v1/llm/test", json={"model": "m", "base_url": "http://127.0.0.1:8791"})
+    assert r.status_code == 200
+    assert built[-1].effective_base_url() == "http://127.0.0.1:8791"
+
+
+def test_models_wall_clock_limit(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    c, _ = env
+
+    class Slow(FakeProvider):
+        async def list_models(self) -> list[ModelInfo]:
+            await asyncio.sleep(5)
+            return []
+
+    use_fake(monkeypatch, Slow())
+    monkeypatch.setattr(llm_api, "MODELS_TIMEOUT_S", 0.05)
+    r = c.get("/v1/llm/models")
+    assert r.status_code == 200
+    assert "timed out" in r.json()["error"]
+
+
+def test_hand_edited_agent_flag_is_not_served(env) -> None:
+    c, ws = env
+    (ws / "llm_config.json").write_text(json.dumps({"provider": "ollama", "model": "m", "agent_enabled": True}))
+    assert c.get("/v1/llm/config").json()["config"]["agent_enabled"] is False

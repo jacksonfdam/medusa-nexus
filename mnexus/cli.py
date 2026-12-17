@@ -1956,11 +1956,12 @@ def _llm(state: ReplState, args: list[str]) -> None:
 
     usage = "[red]usage:[/red] /llm [status|models|test|use <provider> <model> [--confirm]|agent on|off]"
     sub = args[0] if args else "status"
-    rest = args[1:]
+    confirm = "--confirm" in args[1:]
+    rest = [a for a in args[1:] if a != "--confirm"]  # the flag may sit anywhere; it is never a model name
     if sub in ("-h", "--help") or sub not in ("status", "models", "test", "use", "agent"):
         console.print(usage)
         return
-    if sub == "use" and (len(rest) < 2 or (len(rest) == 2 and rest[1] == "--confirm")):
+    if sub == "use" and len(rest) != 2:
         console.print(usage)
         return
     if sub == "agent" and (len(rest) != 1 or rest[0] not in ("on", "off")):
@@ -2001,7 +2002,7 @@ def _llm(state: ReplState, args: list[str]) -> None:
     if sub in ("use", "agent"):
         if sub == "use":
             payload: dict[str, object] = {"provider": rest[0], "model": rest[1]}
-            if "--confirm" in rest:
+            if confirm:
                 payload["confirm_third_party"] = True
         else:
             payload = {"agent_enabled": rest[0] == "on"}

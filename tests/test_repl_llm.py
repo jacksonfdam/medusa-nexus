@@ -123,3 +123,11 @@ def test_api_error_is_reported_not_raised(api) -> None:
     _, replies = api
     replies[("GET", "/v1/llm/config")] = (500, {"detail": "boom"})
     assert "failed" in run([])
+
+
+def test_use_accepts_the_confirm_flag_anywhere(api) -> None:
+    calls, _ = api
+    run(["use", "openai", "--confirm", "gpt-4.1"])
+    assert calls[-1][2] == {"provider": "openai", "model": "gpt-4.1", "confirm_third_party": True}
+    run(["use", "--confirm", "openai", "gpt-4.1"])
+    assert calls[-1][2]["model"] == "gpt-4.1"

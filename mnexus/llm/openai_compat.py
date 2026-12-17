@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -13,6 +14,7 @@ from mnexus.llm.model_filter import ModelInfo
 from mnexus.llm.providers import CURATED
 
 MAX_MODELS = 2_000
+SHOW_CONCURRENCY = 8
 MAX_SHOW_CALLS = 200  # Ollama needs one /api/show per model; past this the rest stay tools=None (hidden)
 
 
@@ -59,22 +61,26 @@ class OpenAICompatProvider:
 
     async def _ollama(self) -> list[ModelInfo]:
         tags = await self._get(f"{self.base}/api/tags")
-        out: list[ModelInfo] = []
-        for i, row in enumerate(list(tags.get("models") or [])[:MAX_MODELS]):
-            if not isinstance(row, dict) or not isinstance(row.get("name"), str):
-                continue
-            tools: bool | None = None
-            if i < MAX_SHOW_CALLS:
+        rows = [r for r in list(tags.get("models") or [])[:MAX_MODELS]
+                if isinstance(r, dict) and isinstance(r.get("name"), str)]
+        gate = asyncio.Semaphore(SHOW_CONCURRENCY)
+
+        async def tools_for(name: str) -> bool | None:
+            async with gate:
                 try:
                     show = await request_json(self.client, "POST", f"{self.base}/api/show", secret=None,
-                                              json_body={"model": row["name"]})
-                    caps = show.get("capabilities")
-                    tools = ("tools" in caps) if isinstance(caps, list) else None
+                                              json_body={"model": name})
                 except ProviderError:
-                    tools = None
+                    return None
+            caps = show.get("capabilities")
+            return ("tools" in caps) if isinstance(caps, list) else None
+
+        caps_list = await asyncio.gather(*(tools_for(r["name"]) for r in rows[:MAX_SHOW_CALLS]))
+        out: list[ModelInfo] = []
+        for i, row in enumerate(rows):
             size = row.get("size")
             out.append(ModelInfo(row["name"], self.id, size_bytes=size if isinstance(size, int) else None,
-                                 params_b=_params(row.get("details")), tools=tools))
+                                 params_b=_params(row.get("details")), tools=caps_list[i] if i < MAX_SHOW_CALLS else None))
         return out
 
     async def _lmstudio(self) -> list[ModelInfo]:

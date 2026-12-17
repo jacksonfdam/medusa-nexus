@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +21,7 @@ from mnexus.llm.probe import run_probe
 from mnexus.llm.providers import PROVIDERS, URL_EDITABLE
 
 log = logging.getLogger("mnexus.llm")
+MODELS_TIMEOUT_S = 30.0
 router = APIRouter(prefix="/v1/llm", tags=["llm"])
 
 _PUT_KEYS = {"provider", "model", "base_url", "agent_enabled", "max_steps", "max_minutes", "max_tokens",
@@ -34,6 +36,8 @@ def _view(cfg: LlmConfig) -> dict[str, Any]:
     ram = system_ram_gb()
     return {
         "config": cfg.model_dump(mode="json"),
+        "privacy_group": cfg.privacy_group(),
+        "privacy": cfg.privacy_text(),
         "providers": [
             {"id": s.id, "label": s.label, "group": s.group, "privacy": s.privacy,
              "default_base_url": s.default_base_url, "url_editable": s.id in URL_EDITABLE,
@@ -73,25 +77,25 @@ async def put_config(request: Request, body: dict[str, Any]) -> Any:
 
     if not new.is_confirmed():
         if body.get("confirm_third_party") is True:
-            new.confirmed_providers = [*new.confirmed_providers, new.provider]
+            new.confirmed_providers = [*new.confirmed_providers, new.confirmation_key()]
         else:
-            return JSONResponse({"detail": "confirmation required", "privacy": PROVIDERS[new.provider].privacy},
-                                status_code=409)
+            return JSONResponse({"detail": "confirmation required", "privacy": new.privacy_text()}, status_code=409)
 
-    stamp = new.tested
-    if stamp and (stamp.provider, stamp.model) != (new.provider, new.model):
-        new.tested = stamp = None
+    t = new.tested
+    if t and (t.provider, t.model, t.base_url) != (new.provider, new.model, new.effective_base_url()):
+        new.tested = None  # a test result belongs to one provider + model + endpoint, nothing else
         new.agent_enabled = False
-    if new.agent_enabled and not (stamp and stamp.ok):
+    if body.get("agent_enabled") is True and not new.agent_enabled:
         raise HTTPException(409, "run TEST MODEL first: the agent needs a model that passed a tool-call round trip")
     save_config(ws, new)
     return _view(new)
 
 
-def _provider_for(cfg: LlmConfig, provider: str | None) -> tuple[LlmConfig, LlmProvider | ProviderError]:
-    if provider and provider != cfg.provider:
+def _provider_for(cfg: LlmConfig, provider: str | None,
+                  base_url: str | None = None) -> tuple[LlmConfig, LlmProvider | ProviderError]:
+    if (provider and provider != cfg.provider) or base_url:
         data = cfg.model_dump()
-        data.update(provider=provider, base_url=None, tested=None, agent_enabled=False)
+        data.update(provider=provider or cfg.provider, base_url=base_url or None, tested=None, agent_enabled=False)
         try:
             cfg = LlmConfig.model_validate(data)
         except ValidationError as e:
@@ -105,8 +109,8 @@ def _provider_for(cfg: LlmConfig, provider: str | None) -> tuple[LlmConfig, LlmP
 
 
 @router.get("/models")
-async def get_models(request: Request, provider: str | None = None) -> dict[str, Any]:
-    cfg, prov = _provider_for(load_config(_workspace(request)), provider)
+async def get_models(request: Request, provider: str | None = None, base_url: str | None = None) -> dict[str, Any]:
+    cfg, prov = _provider_for(load_config(_workspace(request)), provider, base_url)
     ram = system_ram_gb()
     models: list[Any] = []
     error: str | None = None
@@ -114,7 +118,9 @@ async def get_models(request: Request, provider: str | None = None) -> dict[str,
         error = str(prov)
     else:
         try:
-            models = await prov.list_models()
+            models = await asyncio.wait_for(prov.list_models(), MODELS_TIMEOUT_S)
+        except TimeoutError:
+            error = f"model list timed out after {MODELS_TIMEOUT_S:g}s"
         except ProviderError as e:
             error = str(e)
         except Exception as e:  # noqa: BLE001
@@ -135,16 +141,19 @@ async def get_models(request: Request, provider: str | None = None) -> dict[str,
 async def post_test(request: Request, body: dict[str, Any] | None = None) -> dict[str, Any]:
     ws = _workspace(request)
     body = body or {}
-    cfg, prov = _provider_for(load_config(ws), body.get("provider"))
+    cfg, prov = _provider_for(load_config(ws), body.get("provider"), body.get("base_url"))
     model = str(body.get("model") or cfg.model or "").strip()
     if not model:
         raise HTTPException(422, "no model to test")
+    if len(model) > 200:
+        raise HTTPException(422, "model name too long")
     if isinstance(prov, ProviderError):
         return {"ok": False, "provider": cfg.provider, "model": model, "latency_ms": 0, "detail": redact(str(prov))}
     res = await run_probe(prov, model, provider_id=cfg.provider)
     saved = load_config(ws)
-    saved.tested = TestStamp(provider=res.provider, model=res.model, ok=res.ok, at=datetime.now(UTC))
-    if not (res.ok and (saved.provider, saved.model) == (res.provider, res.model)):
+    saved.tested = TestStamp(provider=res.provider, model=res.model, base_url=cfg.effective_base_url(),
+                             ok=res.ok, at=datetime.now(UTC))
+    if not (res.ok and saved.stamp_ok()):
         saved.agent_enabled = False  # a failed or foreign test must not leave the loop switched on
     save_config(ws, saved)
     return {"ok": res.ok, "provider": res.provider, "model": res.model, "latency_ms": res.latency_ms,
