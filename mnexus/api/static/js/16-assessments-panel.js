@@ -35,7 +35,7 @@ function view_project_assess(ctx) {
     if (!id) { location.hash = "#/projects"; return ""; }
     return h`
     <div class="main">
-      <div class="muted small uppercase">🔱 NEXUS / ${id} / assess</div>
+      <div class="muted small uppercase">🔱 NEXUS / ${escapeHtml(id)} / assess</div>
       ${projectTabs(id, "assess")}
 
       <section class="panel accent">
@@ -211,13 +211,13 @@ async function mount_project_assess(ctx) {
     if (!id) return;
     const base = `/v1/projects/${encodeURIComponent(id)}`;
     try {
-        const [asm, next, findings] = await Promise.all([
+        const [asm, next] = await Promise.all([
             _json(`${base}/assessments`),
             _json(`${base}/next-actions`),
-            _json(`${base}/findings`).catch(() => []),
         ]);
         renderNext(next);
-        renderAssessments(asm, Array.isArray(findings) ? findings : []);
+        // titles/severities come with the payload: they cover dynamic-result findings too
+        renderAssessments(asm, Object.entries(asm.findings || {}).map(([fid, f]) => ({ id: fid, ...f })));
     } catch (_) {
         const list = $("#asm-list");
         if (list) list.innerHTML = `<div class="chip high">assessments unreachable</div>`;

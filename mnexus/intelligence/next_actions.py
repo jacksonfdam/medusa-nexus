@@ -15,7 +15,8 @@ from mnexus.models.finding import Severity
 from mnexus.models.project import Project
 from mnexus.reporting.generator import collect_findings
 
-Kind = Literal["assess_finding", "attack_component", "corroborate_agent_finding", "decompile_native"]
+Kind = Literal["assess_finding", "attack_component", "corroborate_agent_finding", "decompile_native",
+               "resolve_dispute"]
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
@@ -42,13 +43,18 @@ def rank_next_actions(project: Project, native_libs: Mapping[str, str], limit: i
         st = finding_status(project, f.id)
         if st.assessors and not st.disputed:
             continue
-        reason = (
-            f"{f.severity.value.upper()} finding with no agent verdict yet"
-            if not st.assessors
-            else f"{f.severity.value.upper()} finding, disputed between assessors — needs a tie-break"
-        )
+        if st.disputed:
+            # More agent opinions cannot settle this one, and an item that never leaves the
+            # queue would pin a looping agent. Park it below fresh work, flagged for a person.
+            out.append(NextAction(
+                "resolve_dispute", f.id,
+                f"{f.severity.value.upper()} finding, disputed between assessors — a human must tie-break; "
+                "do not assess it again", 50, "get_finding", {"project_id": pid, "finding_id": f.id},
+            ))
+            continue
         out.append(NextAction(
-            "assess_finding", f.id, reason, 100 if f.severity is Severity.CRITICAL else 90,
+            "assess_finding", f.id, f"{f.severity.value.upper()} finding with no agent verdict yet",
+            100 if f.severity is Severity.CRITICAL else 90,
             "get_finding", {"project_id": pid, "finding_id": f.id},
         ))
 

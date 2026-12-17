@@ -173,3 +173,36 @@ def test_cap_returns_409(env, monkeypatch: pytest.MonkeyPatch) -> None:
     for i in range(2):
         assert c.post(f"/v1/projects/{pid}/assessments", json=_body(evidence=f"e{i}")).status_code == 201
     assert c.post(f"/v1/projects/{pid}/assessments", json=_body(evidence="e9")).status_code == 409
+
+
+def test_assessments_payload_carries_finding_titles_for_dynamic_findings(env) -> None:
+    from mnexus.core.artifact_store import ArtifactStore
+
+    c, pid, db_path, _ = env
+    store = ArtifactStore(db_path)
+    p = store.load_project(pid)
+    p.dynamic_results.append(make_finding("FND-DYN", title="Runtime token leak"))
+    store.save_project(p)
+    assert c.post(f"/v1/projects/{pid}/assessments", json=_body(finding_id="FND-DYN")).status_code == 201
+    got = c.get(f"/v1/projects/{pid}/assessments").json()
+    assert got["findings"]["FND-DYN"] == {"title": "Runtime token leak", "severity": "critical", "provenance": "tool"}
+
+
+def test_get_finding_resolves_dynamic_and_agent_findings(env) -> None:
+    from mnexus.core.artifact_store import ArtifactStore
+
+    c, pid, db_path, _ = env
+    store = ArtifactStore(db_path)
+    p = store.load_project(pid)
+    p.dynamic_results.append(make_finding("FND-DYN", title="Runtime token leak"))
+    store.save_project(p)
+    new = {"title": "Debug endpoint", "description": "d", "severity": "medium",
+           "category": "weak-cryptography", "evidence": "if (DEBUG) expose()"}
+    agent_id = c.post(f"/v1/projects/{pid}/assessments", json=_body(finding_id="new", new_finding=new)).json()[
+        "proposed_finding"]["id"]
+    for fid, provenance in (("FND-1", "tool"), ("FND-DYN", "tool"), (agent_id, "agent-proposed")):
+        r = c.get(f"/v1/findings/{fid}")
+        assert r.status_code == 200, (fid, r.text)
+        assert r.json()["project_id"] == pid
+        assert r.json()["provenance"] == provenance
+    assert c.get("/v1/findings/FND-NOPE").status_code == 404

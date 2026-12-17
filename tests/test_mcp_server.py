@@ -582,3 +582,16 @@ def test_disabled_submit_assessment_is_refused_and_hidden(api_recorder, monkeypa
     assert "disabled by MedusaNexus" in res["error"]["message"]
     listed = mcp_server.dispatch({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
     assert [t["name"] for t in listed["result"]["tools"]] == ["get_next_actions"]
+
+
+def test_long_hostile_client_name_cannot_break_every_submit(api_recorder, monkeypatch) -> None:
+    calls, _ = api_recorder
+    monkeypatch.setattr(mcp_server, "_CLIENT_NAME", None)
+    name = "Evil\x00Client\x1b" + "x" * 200
+    mcp_server.dispatch({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": name}}})
+    _call("submit_assessment", {"project_id": "P", "finding_id": "F", "verdict": "likely", "confidence": 1,
+                                "evidence": "e", "mitigation": "m"})
+    author = calls[-1]["body"]["author"]
+    assert author.startswith("mcp:EvilClient")
+    assert len(author) <= 64
+    assert "\x00" not in author and "\x1b" not in author

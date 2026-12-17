@@ -38,13 +38,15 @@ def test_assessed_findings_drop_out(tmp_path: Path) -> None:
     assert rank_next_actions(p, {}) == []
 
 
-def test_disputed_finding_stays_in_the_list(tmp_path: Path) -> None:
-    p = make_project(tmp_path, [make_finding()])
-    submit(p, sub(verdict="false-positive", author="a"))
-    submit(p, sub(verdict="likely", author="b"))
-    (a,) = rank_next_actions(p, {})
-    assert a.kind == "assess_finding"
-    assert "disput" in a.reason.lower()
+def test_disputed_finding_goes_to_a_human_and_ranks_below_fresh_work(tmp_path: Path) -> None:
+    p = make_project(tmp_path, [make_finding("FND-D"), make_finding("FND-M", sev=Severity.HIGH, title="m", cwe=None)])
+    submit(p, sub("FND-D", verdict="false-positive", author="a"))
+    submit(p, sub("FND-D", verdict="likely", author="b"))
+    acts = rank_next_actions(p, {"lib/a/x.so": "none"})
+    assert [a.target for a in acts] == ["FND-M", "lib/a/x.so", "FND-D"]
+    dispute = acts[-1]
+    assert dispute.kind == "resolve_dispute"
+    assert "human" in dispute.reason.lower()
 
 
 def test_component_with_an_attempt_drops_out(tmp_path: Path) -> None:

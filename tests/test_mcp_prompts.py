@@ -93,3 +93,9 @@ def test_hostile_project_id_cannot_break_out_of_the_prompt() -> None:
 
 def test_tools_endpoints_are_untouched() -> None:
     assert "tools" in _rpc("tools/list")["result"]
+
+
+def test_playbook_tells_the_agent_not_to_loop_on_disputes() -> None:
+    text = mcp_prompts.render_audit_project("PRJ-1", None)
+    assert "resolve_dispute" in text
+    assert "human" in text.lower()

@@ -893,7 +893,9 @@ def dispatch(message: dict[str, Any]) -> dict[str, Any] | None:
         global _CLIENT_NAME
         client_info = params.get("clientInfo") or {}
         if isinstance(client_info, dict) and client_info.get("name"):
-            _CLIENT_NAME = str(client_info["name"])
+            # Becomes the author label (<= 64 chars incl. "mcp:"): printable, bounded, never empty.
+            cleaned = "".join(ch for ch in str(client_info["name"]) if ch.isprintable())[:48].strip()
+            _CLIENT_NAME = cleaned or None
         _heartbeat()
         return {
             "jsonrpc": "2.0",

@@ -46,6 +46,7 @@ from mnexus.intelligence.next_actions import rank_next_actions
 from mnexus.models.assessment import AssessmentSubmission
 from mnexus.models.finding import FindingCategory, Severity
 from mnexus.models.project import Project
+from mnexus.reporting.generator import collect_findings
 from mnexus.reporting.generator import ReportFormat, ReportGenerator, ReportTemplate
 
 # Where our templates + SPA assets live until the React app exists.
@@ -353,11 +354,14 @@ async def get_finding(finding_id: str) -> dict[str, Any]:
     nexus: MedusaNexus = app.state.nexus
     for row in nexus.db.list_projects():
         p = nexus.db.load_project(row["id"])
-        if not p or not p.attack_surface:
+        if not p:
             continue
-        for f in p.attack_surface.findings:
+        for f in collect_findings(p):
             if f.id == finding_id:
-                return {"project_id": p.id, **f.model_dump(mode="json")}
+                return {"project_id": p.id, "provenance": "tool", **f.model_dump(mode="json")}
+        for f in p.agent_findings:
+            if f.id == finding_id:
+                return {"project_id": p.id, "provenance": "agent-proposed", **f.model_dump(mode="json")}
     raise HTTPException(404, f"no finding with id {finding_id}")
 
 
@@ -4626,6 +4630,12 @@ async def assessments_get(project_id: str) -> dict[str, Any]:
     p = _require_project(project_id)
     attached, orphaned = split_orphans(p)
     ids = sorted({a.finding_id for a in attached})
+    # titles + severities for everything an assessment can point at (dynamic findings included)
+    known = {f.id: f for f in collect_findings(p)}
+    findings = {
+        fid: {"title": known[fid].title, "severity": known[fid].severity.value, "provenance": "tool"}
+        for fid in ids if fid in known
+    }
     return {
         "project_id": p.id,
         "count": len(p.assessments),
@@ -4633,6 +4643,7 @@ async def assessments_get(project_id: str) -> dict[str, Any]:
         "orphaned": [a.model_dump(mode="json") for a in orphaned],
         "agent_findings": [f.model_dump(mode="json") for f in p.agent_findings],
         "statuses": {fid: _status_json(finding_status(p, fid)) for fid in ids},
+        "findings": findings,
     }
 
 

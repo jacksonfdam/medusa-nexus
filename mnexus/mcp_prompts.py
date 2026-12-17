@@ -54,7 +54,8 @@ def render_audit_project(project_id: str, allowed: set[str] | None) -> str:
     ]
     step = 1
     if has("get_next_actions"):
-        lines.append(f"{step}. Call `get_next_actions` (project `{pid}`). It is ranked; take the top item.")
+        lines.append(f"{step}. Call `get_next_actions` (project `{pid}`). It is ranked; take the top item. "
+                     "An item of kind `resolve_dispute` is for a human: skip it, do not assess it again.")
         step += 1
     if inspect:
         lines.append(f"{step}. Investigate with: {', '.join(f'`{t}`' for t in inspect)}.")
