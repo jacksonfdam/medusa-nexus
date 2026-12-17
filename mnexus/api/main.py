@@ -3177,8 +3177,15 @@ async def export_project(project_id: str, fmt: str) -> Response:
         body = to_deeplink_script(project)
         media = "application/x-sh"
         suffix = "deeplink-probe.sh"
+    elif fmt_l == "sarif":
+        # SARIF 2.1.0: one result per occurrence, agent verdicts as properties, no suppressions.
+        from mnexus.exporters.sarif import to_sarif
+
+        body = json.dumps(to_sarif(project), indent=2)
+        media = "application/sarif+json"
+        suffix = "findings.sarif"
     else:
-        raise HTTPException(400, f"unsupported format '{fmt}' — pick postman / caido / burp / moxy / deeplinks")
+        raise HTTPException(400, f"unsupported format '{fmt}' — pick postman / caido / burp / moxy / deeplinks / sarif")
 
     fname = f"{project_id}-{suffix}"
     return Response(
