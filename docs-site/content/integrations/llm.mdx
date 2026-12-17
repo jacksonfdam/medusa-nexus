@@ -1,0 +1,89 @@
+---
+title: LLM manager
+---
+
+# LLM.CFG — pick the model the in-Nexus agent will use
+
+`#/llm` (or `/llm` in the REPL) decides **which provider and model** the agent hosted inside
+Nexus talks to, proves the model can call tools, and tells you what leaves your machine.
+It is a manager, not an agent: the loop that uses it ships in a later release, and the
+**Agent assessment** switch only arms it. Until then, turning it on changes nothing.
+
+## Two groups of providers
+
+| Group | Providers | What happens to your data |
+| ----- | --------- | ------------------------- |
+| Runs on your machine | Ollama, LM Studio | Nothing leaves the machine. **Default.** |
+| Sends the text to a third party | OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Custom (OpenAI-compatible) | Finding text, decompiled source and manifest strings of the analysed app are sent to that provider. |
+
+Saving a third-party provider needs a one-time confirmation that spells this out. The yes
+is recorded **per provider** and checked again every time that provider is used, so editing
+`llm_config.json` by hand does not skip it.
+
+## Keys
+
+Keys are read from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `MNEXUS_LLM_CUSTOM_API_KEY`) or, if
+the optional `keyring` package is installed, the OS keychain (service `mnexus`, user =
+provider id). They are **never** written to `llm_config.json`, API responses, logs or
+transcripts. The panel only says `key set (env)` or `key missing`.
+
+```bash
+export ANTHROPIC_API_KEY=sk-...        # env var, always works
+keyring set mnexus anthropic            # or the keychain, if keyring is installed
+```
+
+## The model list
+
+Only models that can use tools and are not weak are shown. Weak ones are hidden, not badged:
+
+* Ollama: `capabilities` from `/api/show` must contain `tools` (so embedding models vanish).
+* LM Studio and OpenRouter: the capability fields their listings expose.
+* OpenAI, Anthropic, Gemini, Groq: a short curated list, because their list endpoints do not
+  report tool support.
+* Local models under about 7B parameters, and models with removed safety tuning
+  (`abliterated`, `uncensored`), count as weak. A small hint table can override the heuristic.
+* Every local model carries a fits-in-RAM tag (`fits`, `tight`, `too-big`).
+
+**Recommendation** is local and RAM-aware: `qwen4:35b-a3b` with 32 GB or more, `gemma4:12b`
+below that. Cloud models are never the default. Nexus never pulls a model for you: when the
+recommended one is missing it prints the exact `ollama pull <tag>` line and points at the
+largest installed model that passes the filter.
+
+## TEST MODEL and the agent switch
+
+TEST MODEL runs one real tool-call round trip: the model must call a probe tool with a random
+token. A model that fails, or was never tested for that exact provider and model, cannot be
+saved with **Agent assessment** on. Changing the provider or model clears the test result
+and turns the switch off.
+
+Defaults stored for the loop: 40 steps, 15 minutes, 200 000 tokens (all editable).
+
+## Drive it
+
+**Web UI:** `#/llm`.
+
+**REPL:**
+
+```bash
+/llm                          # status: provider, model, key, test result, switch
+/llm models                   # usable models with fits tags, hidden count, pull hint
+/llm test                     # run TEST MODEL against the saved provider and model
+/llm use ollama gemma4:12b    # pick a local model
+/llm use openai gpt-4.1 --confirm
+/llm agent on                 # refused until the model passed TEST MODEL
+```
+
+**HTTP:**
+
+```bash
+curl -s localhost:8765/v1/llm/config
+curl -s -X PUT localhost:8765/v1/llm/config -H 'content-type: application/json' \
+     -d '{"provider":"ollama","model":"gemma4:12b"}'
+curl -s localhost:8765/v1/llm/models
+curl -s -X POST localhost:8765/v1/llm/test -H 'content-type: application/json' -d '{"model":"gemma4:12b"}'
+```
+
+## Roll back
+
+Delete `<workspace>/llm_config.json`. Nexus returns to the local default with the agent off.
