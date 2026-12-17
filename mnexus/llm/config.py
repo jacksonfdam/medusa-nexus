@@ -39,6 +39,7 @@ class LlmConfig(BaseModel):
     max_steps: int = Field(default=40, ge=1, le=200)
     max_minutes: int = Field(default=15, ge=1, le=240)
     max_tokens: int = Field(default=200_000, ge=1_000, le=5_000_000)
+    max_cost_usd: float | None = Field(default=None, gt=0, le=10_000)
     tested: TestStamp | None = None
 
     @model_validator(mode="after")
