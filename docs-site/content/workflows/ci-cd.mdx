@@ -95,6 +95,7 @@ Heavy, generates deliverables.
 | **OWASP MASVS matrix** | `mnexus report --template owasp-matrix --format markdown` | Compliance + audit trail (M1–M10). |
 | **Pipeline executor** | `POST /v1/pipelines/full-static-android/run` | Runs the predefined chain (scan + diff + exports + report) in one HTTP call. |
 | **Native lib triage** | `POST /v1/projects/{id}/native/analyze` (Ghidra headless) | JNI exports + hardcoded URLs per `.so` — auto-issues for suspect strings. |
+| **SARIF → code scanning** | `curl -s $NEXUS/v1/projects/$PID/export/sarif -o findings.sarif` then `github/codeql-action/upload-sarif` | Findings in the Security tab / PR annotations. Agent verdicts ride in `properties.agentAssessments`; false-positives are never suppressed. See [Agent assessments](/workflows/agent-assessments). |
 
 ## Layer 3 — Recon cron (separate runner, separate cadence)
 

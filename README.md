@@ -77,9 +77,21 @@ mnexus> /attack run --go   # fire the adb subset at the connected device
 
 Dry-run by default, confirm-gated in the web UI (the **ATTACK** project tab). Walkthrough in [`docs-site/content/workflows/attack-engine.mdx`](docs-site/content/workflows/attack-engine.mdx).
 
+### Agent assessments in one block
+
+Connected AI agents (MCP) can check the scanner's homework: read the source, trace the flow, and record a verdict — `confirmed-by-source`, `likely`, `false-positive` or `needs-human` — with evidence and a **mandatory mitigation**. An opinion sits beside the tool result and never replaces it: severity is untouched, `false-positive` is display-only, an agent can never mark anything `CONFIRMED`, and findings an agent proposes stay apart as **NEEDS PROOF**. The `audit_project` MCP prompt gives the agent a loop (`get_next_actions` → inspect → `submit_assessment`); the SPA's **ASSESS** tab, the report's **Agent Assessments** section and a **SARIF 2.1.0** export (`/v1/projects/{id}/export/sarif`, for GitHub code scanning) show the result.
+
+```
+mnexus> /assess                  # verdicts + mitigations
+mnexus> /assess next             # the queue an agent would work
+mnexus> /assess sarif out.sarif  # SARIF for CI
+```
+
+Walkthrough in [`docs-site/content/workflows/agent-assessments.mdx`](docs-site/content/workflows/agent-assessments.mdx).
+
 ### MCP — drive a full inspection from your AI assistant
 
-`mnexus mcp-serve` now ships **read + write + code-navigation** tools. The write set (`scan_apk`, `run_pipeline`, `analyze_native_lib`) lets Claude Desktop / Cursor / Zed run a full APK ingest → pipeline → finding walkthrough from a single prompt; the code-navigation set (`decompile_project`, `get_class_source`, `search_classes`, `search_source`, `get_manifest`, plus `decompile_native`, `get_native_function`, `search_native` for Ghidra-decompiled native code) lets the assistant read the decompiled source itself — the jadx-mcp-server workflow without a running jadx GUI. A **control-plane panel** (`#/mcp`, or `/mcp` in the REPL) governs which tools the driver may expose, shows a live connection dot, and hands you paste-ready setup for Claude Desktop / Cursor / Zed. Wire-up + tool reference + agentic loop example in [`docs-site/content/integrations/mcp.mdx`](docs-site/content/integrations/mcp.mdx).
+`mnexus mcp-serve` now ships **read + write + code-navigation** tools. The write set (`scan_apk`, `run_pipeline`, `analyze_native_lib`) lets Claude Desktop / Cursor / Zed run a full APK ingest → pipeline → finding walkthrough from a single prompt; the code-navigation set (`decompile_project`, `get_class_source`, `search_classes`, `search_source`, `get_manifest`, plus `decompile_native`, `get_native_function`, `search_native` for Ghidra-decompiled native code) lets the assistant read the decompiled source itself; `submit_assessment` + `get_next_actions` (and the `audit_project` prompt) let it record evidenced verdicts back — the jadx-mcp-server workflow without a running jadx GUI. A **control-plane panel** (`#/mcp`, or `/mcp` in the REPL) governs which tools the driver may expose, shows a live connection dot, and hands you paste-ready setup for Claude Desktop / Cursor / Zed. Wire-up + tool reference + agentic loop example in [`docs-site/content/integrations/mcp.mdx`](docs-site/content/integrations/mcp.mdx).
 
 ## Requirements
 
@@ -449,6 +461,10 @@ Key API endpoints (full list at `/docs`):
 | `GET  /v1/projects/{id}/hooks`                    | Auto-generated Frida hooks.                  |
 | `POST /v1/apks/upload`                            | Upload an APK and ingest it.                 |
 | `POST /v1/projects/{id}/report`                   | Generate a report (PDF/HTML/MD/JSON).        |
+| `POST /v1/projects/{id}/assessments`              | Record an agent assessment (201 new · 200 replay · 404 · 409 cap · 422). |
+| `GET  /v1/projects/{id}/assessments`              | Assessments, per-finding status, agent-proposed findings, orphans. |
+| `GET  /v1/projects/{id}/next-actions`             | Ranked queue for an agent audit.             |
+| `GET  /v1/projects/{id}/export/sarif`             | SARIF 2.1.0 (one result per occurrence).     |
 | `GET  /v1/devices`                                | `adb devices -l` parsed.                     |
 | `POST /v1/devices/{serial}/{shell,install,uninstall,clear,start,stop,monkey,reboot,...}` | Per-device commands. |
 | `GET  /v1/adb/log`                                | Audit trail of every adb call.               |

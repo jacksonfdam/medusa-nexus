@@ -1,0 +1,96 @@
+---
+title: Agent assessments
+---
+
+# Agent assessments — let the AI check the scanner's homework
+
+Scanners over-report. A connected AI agent (Claude Desktop, Cursor, Zed — anything
+speaking MCP) can read the decompiled source, trace the flow and say *"this one is
+real, here is why, here is the fix"* or *"this one is dead code"*. Agent assessments
+are where that opinion lives, with its receipts.
+
+The rule that shapes everything: **an opinion sits beside the tool result and never
+replaces it.**
+
+## Verdicts
+
+| verdict | meaning |
+| ------- | ------- |
+| `confirmed-by-source` | The agent traced source → control → sink and the path is reachable. |
+| `likely` | Plausible, not fully traced. The evidence says what is missing. |
+| `false-positive` | The agent can name the control that makes it safe. **Display-only**: the finding stays in every list, count, report and SARIF file. |
+| `needs-human` | The agent cannot decide. A clear question beats a guess. |
+
+There is deliberately no `CONFIRMED` here. That word means *reproduced on a live
+device* and belongs to the [attack engine](/workflows/attack-engine).
+
+Every assessment carries evidence, a confidence, optional counter-evidence, an
+optional `severity_opinion` and a **mandatory mitigation**. The severity opinion is
+stored beside the tool's severity and never applied.
+
+## Guarantees
+
+* Agent verdicts never change `Finding.severity`, risk scores or totals.
+* Findings an agent proposes (`finding_id: "new"`) live apart, labelled **NEEDS PROOF**,
+  and stay out of the tool-proven totals.
+* Latest opinion **per author** drives the headline. Two agents disagreeing shows
+  `DISPUTED`; nothing is silently overwritten and the history is kept.
+* Resubmitting an identical assessment is a no-op, and a project holds at most 2000.
+* A rescan replaces finding ids: assessments pointing at ids that vanished are listed
+  as **orphaned**, never dropped and never fatal.
+* Text from the APK is untrusted. The playbook tells agents so, and the SPA, the
+  report (fenced Markdown, escaped HTML) and SARIF treat every agent string as data.
+
+## What an agent does
+
+MedusaNexus ships an MCP prompt, `audit_project`, that walks an agent through the loop:
+
+1. `get_next_actions` — a ranked queue: unassessed CRITICAL/HIGH findings first
+   (disputed ones stay), then exported components with no PoC, agent-proposed findings
+   with no second opinion, and native libraries never decompiled. Each item names the
+   tool to call.
+2. Inspect with `get_finding`, `search_source`, `get_class_source`,
+   `decompile_native` + `get_native_function`.
+3. Record the outcome with `submit_assessment`.
+4. Stop when the queue is empty or after 40 steps.
+
+The playbook checklists (severity calibration, counter-evidence, fix verification)
+are adapted from [Strix](https://github.com/usestrix/strix) — see `CREDITS.md`.
+The prompt is rendered against your MCP allowlist: a tool you switched off is never
+mentioned, and without `submit_assessment` the agent reports in chat instead.
+
+`execute_attack` is never part of the loop.
+
+## See it
+
+**Web UI:** the **ASSESS** project tab — next actions, assessments per finding with
+`AGENT-ASSESSED` / `DISPUTED` chips, NEEDS PROOF and ORPHANED sections, and an
+`[ EXPORT SARIF ]` button. Read-only: agents write, humans read.
+
+**REPL:**
+
+```bash
+/use PRJ-355151DF
+/assess                  # verdicts + mitigations per finding
+/assess next             # the queue an agent would work
+/assess sarif out.sarif  # SARIF 2.1.0 for CI (--force to overwrite)
+```
+
+**HTTP:**
+
+```bash
+curl -s localhost:8765/v1/projects/$PID/assessments
+curl -s localhost:8765/v1/projects/$PID/next-actions?limit=10
+curl -s localhost:8765/v1/projects/$PID/export/sarif -o findings.sarif
+```
+
+**Report:** an **Agent Assessments** section (Markdown, HTML) and `assessments`,
+`agent_findings`, `orphaned_assessments`, `finding_groups` keys in the JSON report.
+
+## SARIF
+
+`GET /v1/projects/{id}/export/sarif` returns SARIF 2.1.0. One rule per group of
+look-alike findings, **one result per occurrence** (nothing merged away), the
+mitigation in every message, agent verdicts under `properties.agentAssessments`.
+A `false-positive` stays a normal result; there is no `suppressions` block anywhere.
+See [CI / CD](/workflows/ci-cd) to upload it to GitHub code scanning.
