@@ -67,6 +67,8 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from mnexus.mcp_prompts import PROMPT_NAME, PROMPTS, render_audit_project, valid_project_id
+
 log = logging.getLogger("mnexus.mcp")
 
 # MCP protocol revision we declare. The wire format is stable enough
@@ -898,7 +900,7 @@ def dispatch(message: dict[str, Any]) -> dict[str, Any] | None:
             "id": msg_id,
             "result": {
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "prompts": {}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             },
         }
@@ -913,6 +915,24 @@ def dispatch(message: dict[str, Any]) -> dict[str, Any] | None:
         allowed = _allowed_tool_names()
         tools = TOOLS if allowed is None else [t for t in TOOLS if t["name"] in allowed]
         return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tools}}
+
+    if method == "prompts/list":
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {"prompts": PROMPTS}}
+
+    if method == "prompts/get":
+        args = params.get("arguments") or {}
+        pid = args.get("project_id") if isinstance(args, dict) else None
+        if params.get("name") != PROMPT_NAME:
+            return {"jsonrpc": "2.0", "id": msg_id,
+                    "error": {"code": -32602, "message": f"unknown prompt: {params.get('name')}"}}
+        if not isinstance(pid, str) or not valid_project_id(pid):
+            return {"jsonrpc": "2.0", "id": msg_id,
+                    "error": {"code": -32602, "message": "project_id is required (a PRJ-… id)"}}
+        text = render_audit_project(pid, _allowed_tool_names())
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {
+            "description": PROMPTS[0]["description"],
+            "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+        }}
 
     if method == "tools/call":
         tool_name = params.get("name", "")

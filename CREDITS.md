@@ -22,6 +22,13 @@ MEDUSA NEXUS is an orchestration layer. The heavy lifting belongs to the people 
 | [Burp Suite](https://portswigger.net/burp) | PortSwigger | HTTP interception + scanning. |
 | [APKTool](https://apktool.org/) | iBotPeaches + contributors | Manifest + resource decoding. |
 | `adb` | AOSP | Device bridge and package pull. |
+| [Strix](https://github.com/usestrix/strix) | [usestrix](https://github.com/usestrix) | Analysis-skill checklists (severity calibration, counter-evidence, fix verification) adapted into the `audit_project` MCP prompt, plus the SARIF 2.1.0 output idea. Apache-2.0. |
+
+**Strix notice.** The `audit_project` playbook (`mnexus/mcp_prompts.py`) is a rewrite for mobile, not a copy,
+of ideas from `strix/skills/analysis/` (`severity_calibration.md`, `counterevidence.md`, `fix_verification.md`)
+in [usestrix/strix](https://github.com/usestrix/strix), licensed under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0). Changes: shortened, reworded, tied to MedusaNexus tool names
+and verdicts. No Strix code is included.
 
 MEDUSA NEXUS does not fork, rewrite, or compete with any of these. It makes them talk to each other.
 
