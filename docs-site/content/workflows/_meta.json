@@ -9,6 +9,7 @@
   "chain-detection": "Chain detection",
   "attack-engine": "Proactive attack engine",
   "agent-assessments": "Agent assessments",
+  "agent-loop": "Agent loop",
   "library-attribution": "Library attribution",
   "pipelines": "Pipelines",
   "ci-cd": "CI / CD",

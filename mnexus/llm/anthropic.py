@@ -6,12 +6,39 @@ from typing import Any
 
 import httpx
 
-from mnexus.llm.base import ChatResult, ToolCall
+from mnexus.llm.base import ChatResult, ToolCall, as_text
 from mnexus.llm.http import request_json
 from mnexus.llm.model_filter import ModelInfo
 from mnexus.llm.providers import CURATED
 
 API_VERSION = "2023-06-01"
+
+
+def _to_wire(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """System text is handled by the caller; consecutive tool results merge into one user turn."""
+    out: list[dict[str, Any]] = []
+    for m in messages:
+        role = m.get("role")
+        if role == "system":
+            continue
+        if role == "assistant" and not m.get("tool_calls") and not str(m.get("content") or "").strip():
+            continue  # the Messages API rejects empty assistant content
+        if role == "assistant" and m.get("tool_calls"):
+            blocks: list[dict[str, Any]] = []
+            if m.get("content"):
+                blocks.append({"type": "text", "text": m["content"]})
+            blocks += [{"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments} for c in m["tool_calls"]]
+            out.append({"role": "assistant", "content": blocks})
+        elif role == "tool":
+            block = {"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": as_text(m.get("content", ""))}
+            if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list) \
+                    and out[-1]["content"] and out[-1]["content"][0].get("type") == "tool_result":
+                out[-1]["content"].append(block)
+            else:
+                out.append({"role": "user", "content": [block]})
+        else:
+            out.append(m)
+    return out
 
 
 class AnthropicProvider:
@@ -25,7 +52,7 @@ class AnthropicProvider:
                    max_tokens: int = 1024) -> ChatResult:
         system = "\n\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")
         body: dict[str, Any] = {"model": model, "max_tokens": max_tokens,
-                                "messages": [m for m in messages if m.get("role") != "system"]}
+                                "messages": _to_wire(messages)}
         if system:
             body["system"] = system
         if tools:

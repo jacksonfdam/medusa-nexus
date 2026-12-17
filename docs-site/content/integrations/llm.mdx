@@ -6,8 +6,10 @@ title: LLM manager
 
 `#/llm` (or `/llm` in the REPL) decides **which provider and model** the agent hosted inside
 Nexus talks to, proves the model can call tools, and tells you what leaves your machine.
-It is a manager, not an agent: the loop that uses it ships in a later release, and the
-**Agent assessment** switch only arms it. Until then, turning it on changes nothing.
+The **Agent assessment** switch arms the [agent loop](/workflows/agent-loop): with it on and a
+passing TEST MODEL, **RUN AGENT** on a project's ASSESS tab (or `/agent run`) audits that project
+with this model. Turning the switch off, or editing the provider, model or endpoint, stops a run
+in progress.
 
 ## Two groups of providers
 
@@ -57,7 +59,8 @@ token. A model that fails, or was never tested for that exact provider and model
 saved with **Agent assessment** on. Changing the provider or model clears the test result
 and turns the switch off.
 
-Defaults stored for the loop: 40 steps, 15 minutes, 200 000 tokens (all editable).
+Defaults stored for the loop: 40 steps, 15 minutes, 200 000 tokens (all editable), plus an optional
+cost cap in USD (`max_cost_usd`, set through `PUT /v1/llm/config`; not on the screen yet). A model with no known price runs under the token cap only; the manager says so.
 
 ## Drive it
 

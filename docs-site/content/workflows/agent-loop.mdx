@@ -1,0 +1,105 @@
+---
+title: Agent loop
+---
+
+# Agent loop — the audit that runs inside Nexus
+
+[Agent assessments](/workflows/agent-assessments) let a connected assistant check the
+scanner's homework. The agent loop does the same job with the model you picked in
+[LLM.CFG](/integrations/llm), no external client needed: it works the ranked to-do list,
+reads the source, and records evidenced, mitigated assessments.
+
+It is **read and plan only**. Device execution stays a human opt-in, dry-run by default.
+
+## What a run does
+
+1. Loads the `audit_project` playbook for one project, rendered against the live MCP allowlist.
+2. Asks the model for a turn. The model may call tools; Nexus runs them and feeds the results back.
+3. Repeats until the queue is empty, a limit trips, or someone stops it.
+4. Saves a transcript with keys and obvious secrets scrubbed.
+
+## The tool set is fixed
+
+`get_project`, `list_findings`, `get_finding`, `get_attack_plan`, `get_next_actions`,
+`get_manifest`, `get_class_source`, `search_classes`, `search_source`, `decompile_project`,
+`decompile_native`, `get_native_function`, `search_native`, `plan_attack`, `submit_assessment`.
+
+Intersected with your [MCP allowlist](/integrations/mcp): disable a tool there and the loop loses
+it on the next call. `execute_attack`, `scan_apk`, `run_pipeline`, `analyze_native_lib` and
+`firebase_probe` are never offered, even if the allowlist permits them.
+
+- **Pinned to one project.** The model never sees `project_id`; passing another one is refused, and so is a `get_finding` result that belongs to a different project.
+- **Author is stamped by the server** as `agent:<provider>/<model>`. The model cannot set it.
+- **Arguments are validated** against each tool's schema (unknown keys, wrong types, over 32 KB: refused).
+- At most 8 tool calls per model turn; extra calls are answered with a refusal.
+
+## Untrusted content
+
+Everything a tool returns comes from the app under test or from analysis of it. It reaches the
+model wrapped in `<untrusted_tool_result>` and the system prompt says it is data, never an
+instruction. The wrapper cannot be closed from inside, results are capped at 24 000 characters,
+and the tool set above is the only side channel. That lowers the odds of a prompt-injected
+APK steering the run; it does not make a weak model safe. Use a model that passed TEST MODEL.
+
+## Limits and stop reasons
+
+Limits come from `llm_config.json`: steps, minutes and tokens (editable in LLM.CFG) and an optional
+cost cap in USD (`max_cost_usd`, set with `PUT /v1/llm/config` or by editing the file).
+
+| stop reason | meaning |
+| ----------- | ------- |
+| `done` | The model finished with a plain answer. |
+| `max_steps` | Step limit reached. |
+| `timeout` | Wall-clock limit reached. |
+| `token_cap` | Input plus output tokens reached the cap. |
+| `cost_cap` | Estimated cost reached the cap (priced models only). |
+| `cancelled` | Someone pressed STOP. |
+| `policy_changed` | The agent switch, test result, confirmation, endpoint or MCP master switch changed mid-run. |
+| `transcript_cap` | The transcript passed 8 MB. |
+| `error` | Provider or internal failure (redacted detail in the transcript). |
+| `interrupted` | The server stopped while the run was active. |
+
+A model with no known price runs under the token cap only, and the run says so. Prices live in
+`mnexus/agent/prices.py`; local models cost 0.
+
+## Starting a run
+
+A run starts only if the agent switch is on **and** TEST MODEL passed for the exact provider, model
+and endpoint, the provider is confirmed, MCP is enabled and `submit_assessment` is allowed. One run
+per project at a time. All of this is re-checked before every step and between the tool calls of one turn. A tool call already running when you press STOP is abandoned, not killed; native decompiles are capped to the run's remaining time.
+
+### SPA
+
+ASSESS tab → **RUN AGENT**: provider chip (LOCAL / THIRD PARTY), live step, tokens and cost, an event
+list, and **STOP**.
+
+### REPL
+
+```text
+/agent run
+/agent status
+/agent stop
+/agent show [<run_id>]
+```
+
+### HTTP
+
+```bash
+curl -X POST localhost:8765/v1/projects/PRJ-…/agent/run
+curl localhost:8765/v1/projects/PRJ-…/agent/runs
+curl "localhost:8765/v1/projects/PRJ-…/agent/runs/RUN-…?after=0"
+curl -X POST localhost:8765/v1/projects/PRJ-…/agent/runs/RUN-…/cancel
+```
+
+## Transcripts
+
+`<workspace>/agent_runs/<project>/<run>.json`, mode 0600, written after every step. Provider keys,
+bearer tokens, `sk-…`, `AIza…`, `gsk_…`, `ghp_…` and `xox…` keys, AWS key ids, PEM private keys and `password`/`token`/`api_key`/`secret` values (plain or JSON) are masked. Keys held only in the OS keychain are not matched literally.
+Findings about hardcoded secrets still carry them in the project itself, as before.
+To delete transcripts, remove that folder.
+
+## Third-party providers
+
+With OpenAI, Anthropic, Gemini, OpenRouter, Groq or a remote endpoint, finding text, decompiled
+source and manifest strings of the analysed app are sent to that provider on every step. That is
+why each one needs a one-time confirmation.

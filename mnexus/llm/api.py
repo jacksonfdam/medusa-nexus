@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
+from mnexus.agent.prices import price_for
 from mnexus.llm.base import LlmProvider, ProviderError
 from mnexus.llm.config import LlmConfig, TestStamp, load_config, save_config
 from mnexus.llm.factory import make_provider
@@ -24,12 +25,19 @@ log = logging.getLogger("mnexus.llm")
 MODELS_TIMEOUT_S = 30.0
 router = APIRouter(prefix="/v1/llm", tags=["llm"])
 
-_PUT_KEYS = {"provider", "model", "base_url", "agent_enabled", "max_steps", "max_minutes", "max_tokens",
+_PUT_KEYS = {"provider", "model", "base_url", "agent_enabled", "max_steps", "max_minutes", "max_tokens", "max_cost_usd",
              "confirm_third_party"}
 
 
 def _workspace(request: Request) -> Path:
     return Path(request.app.state.nexus.config.workspace)
+
+
+def _price_view(cfg: LlmConfig) -> dict[str, Any]:
+    known = bool(cfg.model) and price_for(cfg.provider, cfg.model) is not None
+    note = "price known: a cost cap can be enforced" if known else \
+        "no price known for this model: only the token cap applies"
+    return {"known": known, "note": note}
 
 
 def _view(cfg: LlmConfig) -> dict[str, Any]:
@@ -44,6 +52,7 @@ def _view(cfg: LlmConfig) -> dict[str, Any]:
              "key": key_status(s.id)}
             for s in PROVIDERS.values()
         ],
+        "price": _price_view(cfg),
         "ram_gb": round(ram, 1),
         "recommendation": recommend([], ram).__dict__,
     }

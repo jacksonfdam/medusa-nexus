@@ -94,3 +94,8 @@ look-alike findings, **one result per occurrence** (nothing merged away), the
 mitigation in every message, agent verdicts under `properties.agentAssessments`.
 A `false-positive` stays a normal result; there is no `suppressions` block anywhere.
 See [CI / CD](/workflows/ci-cd) to upload it to GitHub code scanning.
+
+## Run it from inside Nexus
+
+No external client? The [agent loop](/workflows/agent-loop) runs the same playbook with the model from
+[LLM.CFG](/integrations/llm), read and plan only, under step, time, token and cost limits.

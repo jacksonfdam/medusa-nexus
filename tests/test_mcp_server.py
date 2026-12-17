@@ -595,3 +595,10 @@ def test_long_hostile_client_name_cannot_break_every_submit(api_recorder, monkey
     assert author.startswith("mcp:EvilClient")
     assert len(author) <= 64
     assert "\x00" not in author and "\x1b" not in author
+
+
+def test_overrides_default_to_todays_behaviour(monkeypatch) -> None:
+    monkeypatch.setenv("MNEXUS_API_BASE", "http://127.0.0.1:9999")
+    assert mcp_server._api_base() == "http://127.0.0.1:9999"
+    assert mcp_server._API_BASE_OVERRIDE.get() is None
+    assert mcp_server._AUTHOR_OVERRIDE.get() is None

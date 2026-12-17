@@ -248,6 +248,9 @@ async def mcp_setup(agent: str, request: Request) -> dict[str, Any]:
 from mnexus.llm.api import router as _llm_router  # noqa: E402  (LLM manager lives in its own module)
 
 app.include_router(_llm_router)
+from mnexus.agent.api import router as _agent_router  # noqa: E402  (agent runs live in their own module)
+
+app.include_router(_agent_router)
 
 
 # ─── projects ─────────────────────────────────────────────────────────────

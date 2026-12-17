@@ -269,3 +269,20 @@ def test_hand_edited_agent_flag_is_not_served(env) -> None:
     c, ws = env
     (ws / "llm_config.json").write_text(json.dumps({"provider": "ollama", "model": "m", "agent_enabled": True}))
     assert c.get("/v1/llm/config").json()["config"]["agent_enabled"] is False
+
+
+def test_get_config_reports_price_known_or_not(env) -> None:
+    c, _ = env
+    c.put("/v1/llm/config", json={"model": "gemma4:12b"})
+    assert c.get("/v1/llm/config").json()["price"]["known"] is True
+    c.put("/v1/llm/config", json={"provider": "openai", "model": "gpt-future", "confirm_third_party": True})
+    price = c.get("/v1/llm/config").json()["price"]
+    assert price["known"] is False
+    assert "token cap" in price["note"]
+
+
+def test_put_cost_cap_roundtrip(env) -> None:
+    c, _ = env
+    assert c.put("/v1/llm/config", json={"max_cost_usd": 2.5}).json()["config"]["max_cost_usd"] == 2.5
+    assert c.put("/v1/llm/config", json={"max_cost_usd": None}).json()["config"]["max_cost_usd"] is None
+    assert c.put("/v1/llm/config", json={"max_cost_usd": 0}).status_code == 422
