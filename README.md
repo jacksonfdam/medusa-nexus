@@ -77,6 +77,18 @@ mnexus> /attack run --go   # fire the adb subset at the connected device
 
 Dry-run by default, confirm-gated in the web UI (the **ATTACK** project tab). Walkthrough in [`docs-site/content/workflows/attack-engine.mdx`](docs-site/content/workflows/attack-engine.mdx).
 
+### LLM manager in one block
+
+`#/llm` (or `/llm` in the REPL) picks the provider and model for the agent that will run inside Nexus. **Local first**: Ollama and LM Studio keep everything on the machine; OpenAI, Anthropic, Gemini, OpenRouter, Groq and Custom send the analysed app's text to a third party and need a one-time, per-provider confirmation. Keys come from environment variables (or the OS keychain) and are never stored, shown or logged. Only tool-capable, non-weak models are listed, each with a fits-in-RAM tag; the default recommendation is `qwen4:35b-a3b` with 32 GB or more, `gemma4:12b` below. **TEST MODEL** runs a real tool-call round trip, and the agent switch stays off until the model passes. The loop itself ships later.
+
+```
+mnexus> /llm models
+mnexus> /llm test
+mnexus> /llm use ollama gemma4:12b
+```
+
+Walkthrough in [`docs-site/content/integrations/llm.mdx`](docs-site/content/integrations/llm.mdx).
+
 ### Agent assessments in one block
 
 Connected AI agents (MCP) can check the scanner's homework: read the source, trace the flow, and record a verdict — `confirmed-by-source`, `likely`, `false-positive` or `needs-human` — with evidence and a **mandatory mitigation**. An opinion sits beside the tool result and never replaces it: severity is untouched, `false-positive` is display-only, an agent can never mark anything `CONFIRMED`, and findings an agent proposes stay apart as **NEEDS PROOF**. The `audit_project` MCP prompt gives the agent a loop (`get_next_actions` → inspect → `submit_assessment`); the SPA's **ASSESS** tab, the report's **Agent Assessments** section and a **SARIF 2.1.0** export (`/v1/projects/{id}/export/sarif`, for GitHub code scanning) show the result.
@@ -465,6 +477,9 @@ Key API endpoints (full list at `/docs`):
 | `GET  /v1/projects/{id}/assessments`              | Assessments, per-finding status, agent-proposed findings, orphans. |
 | `GET  /v1/projects/{id}/next-actions`             | Ranked queue for an agent audit.             |
 | `GET  /v1/projects/{id}/export/sarif`             | SARIF 2.1.0 (one result per occurrence).     |
+| `GET/PUT /v1/llm/config`                          | LLM manager config (no keys, ever).          |
+| `GET  /v1/llm/models`                             | Usable models for a provider, fits tags, recommendation. |
+| `POST /v1/llm/test`                               | TEST MODEL: real tool-call round trip.       |
 | `GET  /v1/devices`                                | `adb devices -l` parsed.                     |
 | `POST /v1/devices/{serial}/{shell,install,uninstall,clear,start,stop,monkey,reboot,...}` | Per-device commands. |
 | `GET  /v1/adb/log`                                | Audit trail of every adb call.               |

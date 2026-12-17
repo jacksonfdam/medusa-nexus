@@ -147,6 +147,7 @@ const PALETTE_GLOBAL = [
     ["tools",           "Tools",            "🧰", "utilities helpers"],
     ["terminal",        "Terminal",         "▓", "repl console shell"],
     ["settings",        "Settings",         "⚙", "config preferences theme"],
+    ["llm",             "LLM.CFG",          "🧠", "model provider ollama openai anthropic agent"],
     ["about",           "Credits",          "☠", "about license authors"],
 ];
 
