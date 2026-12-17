@@ -77,7 +77,7 @@ def test_every_sidebar_route_has_a_handler(client: TestClient) -> None:
     route table — which now lives in 11-router.js."""
     js = client.get("/static/js/11-router.js").text
     for route in ("dashboard", "projects", "scan", "dynamic", "network",
-                  "report", "tools", "recipes", "settings", "mcp",
+                  "report", "tools", "recipes", "settings", "mcp", "llm",
                   "about", "boot", "terminal"):
         # Each route shows up as a path entry in the ROUTES list.
         assert f'path: "{route}"' in js, f"route '{route}' not in ROUTES table"
@@ -108,3 +108,14 @@ def test_health_probe(client: TestClient) -> None:
     r = client.get("/v1/health")
     assert r.status_code == 200
     assert r.json()["status"] == "ok"
+
+
+def test_llm_screen_is_wired(client: TestClient) -> None:
+    """#/llm: module served, in the router, in the sidebar and the palette."""
+    mod = client.get("/static/js/17-llm-panel.js")
+    assert mod.status_code == 200
+    assert "view_llm" in mod.text
+    assert "escapeHtml" in mod.text
+    assert "./17-llm-panel.js" in client.get("/static/js/11-router.js").text
+    assert 'href="#/llm"' in client.get("/").text
+    assert '["llm"' in client.get("/static/js/12-shell-ui.js").text

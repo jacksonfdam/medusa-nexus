@@ -17,6 +17,7 @@ import { mount_project_components, mount_project_native, mount_project_secrets, 
 import { mount_pipeline, mount_project_api_map, mount_project_attack_tree, mount_project_dataflow, mount_project_owasp, mount_project_ssl_map, mount_project_surface, mount_report_diff, mount_terminal, view_pipeline, view_project_api_map, view_project_attack_tree, view_project_dataflow, view_project_owasp, view_project_ssl_map, view_project_surface, view_report_diff, view_states, view_terminal, view_toasts } from "./10b-project-analysis.js";
 import { tabGroupKey, tabsRestoreScroll, tabsSaveScroll, tabsTrack } from "./12-shell-ui.js";
 import { mount_mcp, view_mcp } from "./14-mcp-panel.js";
+import { mount_llm, view_llm } from "./17-llm-panel.js";
 import { mount_project_attack, view_project_attack } from "./15-attack-panel.js";
 import { mount_project_assess, view_project_assess } from "./16-assessments-panel.js";
 
@@ -49,6 +50,7 @@ const ROUTES = [
     { path: "tools",                            view: view_tools,             mount: mount_tools },
     { path: "settings",                         view: view_settings,          mount: mount_settings },
     { path: "mcp",                              view: view_mcp,               mount: mount_mcp },
+    { path: "llm",                              view: view_llm,               mount: mount_llm },
     { path: "about",                            view: view_about },
     { path: "terminal",                         view: view_terminal,          mount: mount_terminal },
     { path: "states",                           view: view_states },
