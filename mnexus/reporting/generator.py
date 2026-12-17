@@ -55,6 +55,16 @@ class ReportData:
     stats: dict[str, int] = field(default_factory=dict)
 
 
+def collect_findings(project: Project) -> list[Finding]:
+    """The tool-proven findings of a project — the one definition reports, APIs and exports share.
+
+    Agent-proposed findings (``project.agent_findings``) are deliberately NOT in here.
+    """
+    if project.attack_surface:
+        return [*project.attack_surface.findings, *project.dynamic_results]
+    return list(project.dynamic_results)
+
+
 class ReportGenerator:
     """Builds a ReportData from a Project and dispatches to a format renderer."""
 
@@ -92,9 +102,7 @@ class ReportGenerator:
         )
 
     def _collect_findings(self) -> list[Finding]:
-        if self.project.attack_surface:
-            return [*self.project.attack_surface.findings, *self.project.dynamic_results]
-        return list(self.project.dynamic_results)
+        return collect_findings(self.project)
 
     def _build_mitigation_playbook(self, findings: list[Finding]) -> list[MitigationEntry]:
         """Emit one entry per finding. Raise if a blocker is missing remediation.
