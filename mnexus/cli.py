@@ -151,6 +151,7 @@ def _help(state: ReplState, args: list[str]) -> None:
         ("/native decompile|fn|find <lib> …", "Ghidra-decompile one native binary on demand, read a function, or search it."),
         ("/mcp [verb]",      "MCP control plane · status · tools · enable · disable · allow/block <tool|all> · setup <agent>."),
         ("/attack [plan|show|run]", "Proactive exploitation: build PoCs (plan), print them (show), fire the adb subset (run --go)."),
+        ("/assess [show|next|sarif]", "Agent verdicts with mitigations, the ranked queue an agent works, or a SARIF 2.1.0 file for CI."),
         ("/attribute",       "Re-tag findings with SDK / first-party owners (LibraryAttributionAudit back-fill)."),
         ("/backup [--all]",  "Zip up one project (or every project) — model + findings + workspace + reports."),
         ("/delete [--all]",  "Wipe one project (or every project) from disk + DB. Destructive; --yes required."),
@@ -1852,6 +1853,92 @@ def _attack(state: ReplState, args: list[str]) -> None:
         console.print(f"[dim]…+{len(body['attempts']) - 40} more (see /report or GET /attack)[/dim]")
 
 
+# ─── /assess — what the agents concluded ─────────────────────────────
+
+def _assess(state: ReplState, args: list[str]) -> None:
+    """`/assess [show|next|sarif [<file>]] [--project <id>] [--force]`.
+
+    ``show`` (default) prints agent verdicts with their mitigations, ``next`` the
+    ranked queue an agent would work, ``sarif`` writes a SARIF 2.1.0 file for CI
+    (refuses to overwrite without ``--force``). Agents write; this only reads.
+    """
+    usage = "[red]usage:[/red] /assess [show|next|sarif [<file>]] [--project <id>] [--force]"
+    if args and args[0] in ("-h", "--help"):
+        console.print(usage)
+        return
+    project_id = state.active_project_id
+    force = False
+    positional: list[str] = []
+    it = iter(args)
+    for tok in it:
+        if tok == "--project":
+            project_id = next(it, "") or project_id
+        elif tok == "--force":
+            force = True
+        elif tok.startswith("-"):
+            console.print(f"[yellow]ignored arg:[/yellow] {tok}")
+        else:
+            positional.append(tok)
+    sub = positional[0] if positional else "show"
+    if sub not in ("show", "next", "sarif"):
+        console.print(usage)
+        return
+    if not project_id:
+        console.print("[red]no active project.[/red] /use <id> or pass --project."); return
+    if not _require_server(state):
+        return
+
+    route = {"show": "assessments", "next": "next-actions", "sarif": "export/sarif"}[sub]
+    status, body = _api_request(state, "GET", f"/v1/projects/{project_id}/{route}")
+    if status != 200 or not isinstance(body, dict):
+        detail = body.get("detail", body) if isinstance(body, dict) else body
+        console.print(f"[red]assess {sub} failed[/red] [{status}] {str(detail)[:200]}")
+        return
+
+    if sub == "next":
+        actions = body.get("actions", [])
+        console.print(f"[bold]next actions[/bold] [dim]({len(actions)})[/dim]")
+        for a in actions:
+            console.print(f"  [cyan]{a.get('priority', 0):>3}[/cyan] [white]{a.get('kind', '')}[/white] "
+                          f"{a.get('target', '')} [dim]— {a.get('reason', '')} → {a.get('tool', '')}[/dim]")
+        if not actions:
+            console.print("[green]queue empty — nothing left for an agent to do.[/green]")
+        return
+
+    if sub == "sarif":
+        import json
+
+        dest = Path(positional[1]) if len(positional) > 1 else Path(f"{project_id}.sarif")
+        if dest.exists() and not force:
+            console.print(f"[red]{dest} exists[/red] — pass [bold]--force[/bold] to overwrite.")
+            return
+        dest.write_text(json.dumps(body, indent=2), encoding="utf-8")
+        n = sum(len(r.get("results", [])) for r in body.get("runs", []))
+        console.print(f"[green]wrote[/green] {dest} [dim]· SARIF {body.get('version')} · {n} result(s)[/dim]")
+        return
+
+    vcolor = {"confirmed-by-source": "red", "likely": "yellow", "false-positive": "green", "needs-human": "cyan"}
+    by_id = {a["id"]: a for a in body.get("assessments", [])}
+    statuses = body.get("statuses", {})
+    console.print(f"[bold]agent assessments[/bold] [dim]({body.get('count', 0)} recorded, "
+                  f"{len(body.get('orphaned', []))} orphaned)[/dim]")
+    for fid, st in statuses.items():
+        head = st.get("headline") or "none"
+        flag = " [red]DISPUTED[/red]" if st.get("disputed") else ""
+        console.print(f"  [white]{fid}[/white] [{vcolor.get(head, 'white')}]{head.upper()}[/{vcolor.get(head, 'white')}]{flag}"
+                      f" [dim]{st.get('assessors', 0)} assessor(s)[/dim]")
+        for aid in st.get("latest", []):
+            a = by_id.get(aid)
+            if a:
+                console.print(f"    [dim]{a.get('author', '?')} · {a.get('verdict', '')} · "
+                              f"{round(a.get('confidence', 0) * 100)}%[/dim]")
+                console.print(f"    [dim]fix:[/dim] {str(a.get('mitigation', ''))[:100]}")
+    for f in body.get("agent_findings", []):
+        console.print(f"  [yellow]NEEDS PROOF[/yellow] {f.get('id', '')} [dim]{f.get('severity', '')} · {f.get('title', '')[:60]}[/dim]")
+    if body.get("orphaned"):
+        console.print(f"[dim]{len(body['orphaned'])} orphaned assessment(s) — their finding is gone (rescan).[/dim]")
+
+
 # ─── /backup + /delete — project lifecycle ────────────────────────────
 
 def _backup(state: ReplState, args: list[str]) -> None:
@@ -2335,6 +2422,7 @@ SLASH_COMMANDS = {
     "native":    _native,
     "mcp":       _mcp,
     "attack":    _attack,
+    "assess":    _assess,
     "attribute": _attribute,
     "backup":    _backup,
     "delete":    _delete,
