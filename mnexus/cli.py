@@ -247,6 +247,8 @@ def _doctor_env_dump(state: ReplState) -> None:
         ("MNEXUS_BURP_API_KEY",  cfg.burp_api_key),
         ("MNEXUS_CAIDO_URL",     cfg.caido_url),
         ("MNEXUS_CAIDO_API_KEY", cfg.caido_api_key),
+        ("MNEXUS_RUSTSUITE_URL",   cfg.rustsuite_url),
+        ("MNEXUS_RUSTSUITE_TOKEN", cfg.rustsuite_token),
         ("MNEXUS_PROXY_FLAVOR",  cfg.proxy_flavor),
     ]
     for table_var, cfg_value in rows:
