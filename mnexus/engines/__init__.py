@@ -13,6 +13,7 @@ from mnexus.engines.jadx_engine import JADXEngine
 from mnexus.engines.mobsf_engine import MobSFEngine
 from mnexus.engines.moxy_engine import MoxyEngine
 from mnexus.engines.play_intel_engine import FirebaseIntelEngine, PlayIntelEngine
+from mnexus.engines.rustsuite_engine import RustSuiteEngine
 from mnexus.engines.vphone_engine import VPhoneEngine
 
 __all__ = [
@@ -31,5 +32,6 @@ __all__ = [
     "MobSFEngine",
     "MoxyEngine",
     "PlayIntelEngine",
+    "RustSuiteEngine",
     "VPhoneEngine",
 ]
