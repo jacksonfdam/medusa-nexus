@@ -40,7 +40,11 @@ class NexusConfig(BaseModel):
     moxy_proxy_host: str = Field(default="localhost", description="Hostname the device should point at for Moxy's MITM proxy.")
     moxy_proxy_port: int = Field(default=8081, description="Port the device should point at for Moxy's MITM proxy.")
     moxy_ca_path: Path | None = Field(default=None, description="Path to mitmproxy CA cert extracted from the Moxy container (.cer).")
-    proxy_flavor: str = Field(default="burp", description="Which intercepting proxy to drive: 'burp' (default) | 'caido' | 'moxy'.")
+    rustsuite_url: str = Field(default="http://127.0.0.1:9877", description="Rust Suite (https://github.com/BobongKu/rust-suite) MCP server base URL. Loopback only, off until you start it in AI → MCP & Skills.")
+    rustsuite_token: str | None = Field(default=None, description="Rust Suite MCP Bearer token. Copy it from AI → MCP & Skills (auth is on by default).")
+    rustsuite_proxy_host: str = Field(default="127.0.0.1", description="Hostname the device should point at for Rust Suite's MITM proxy (use your LAN IP for a physical device).")
+    rustsuite_proxy_port: int = Field(default=8080, description="Port the device should point at for Rust Suite's unified HTTP/SOCKS5 ingress.")
+    proxy_flavor: str = Field(default="burp", description="Which intercepting proxy to drive: 'burp' (default) | 'caido' | 'moxy' | 'rustsuite'.")
 
     # ─── workspace ───
     workspace: Path = Field(default=Path.home() / ".mnexus" / "workspace")
