@@ -62,6 +62,7 @@ will mark missing engines as `MISS` instead of failing the run.
 | **MobSF** | `scripts/setup.sh` (full mode, Docker) | Skip if you already have a self-hosted MobSF — point `MNEXUS_MOBSF_URL` at it. |
 | **Burp Suite** | Manual download + [`scripts/setup.sh` Burp REST extension](#burp-or-caido-or-moxy) | Pick *one* of Burp / Caido / Moxy. |
 | **Caido** | Self-managed | Set `MNEXUS_PROXY_FLAVOR=caido`. |
+| **Rust Suite** | Desktop app from [releases](https://github.com/BobongKu/rust-suite/releases) + `scripts/setup.sh --rustsuite` | Free native Burp alternative. See [Rust Suite →](/integrations/rustsuite). |
 | **Moxy** | `scripts/setup.sh --moxy` | Dockerised MITM with auto CA push to device. See [Moxy →](/integrations/moxy). |
 | **ch0pin/medusa** | Cloned by `scripts/setup.sh` | Recipe library; Frida-driven instrumentation. |
 | **ch0pin/Stheno** | Cloned by `scripts/setup.sh` | Patches APKs so you don't have to. |
@@ -99,7 +100,7 @@ on a stock device cannot be hooked without re-signing — see the
 
 ## Proxy choice
 
-You pick *one* of Burp / Caido / Moxy. The orchestrator routes traffic
+You pick *one* of Burp / Caido / Moxy / Rust Suite. The orchestrator routes traffic
 through whichever you've set `MNEXUS_PROXY_FLAVOR` to (default: `burp`).
 
 | Proxy | Best when |
@@ -107,8 +108,9 @@ through whichever you've set `MNEXUS_PROXY_FLAVOR` to (default: `burp`).
 | **Burp** | You already own a Burp Pro licence and want repeater/intruder integration. |
 | **Caido** | You want a leaner, scriptable proxy with TypeScript automation. |
 | **Moxy** | You want zero-friction Docker MITM with auto CA push (CI-friendly). |
+| **Rust Suite** | You want a native, no-licence Burp-style workbench (history, repeater, TCP/WebSocket). Nexus reads its captures over MCP. |
 
-All three feed the same `traffic` table — switching between them is one
+All four feed the same `traffic` table — switching between them is one
 env var, no re-scan needed.
 
 ## What you can skip

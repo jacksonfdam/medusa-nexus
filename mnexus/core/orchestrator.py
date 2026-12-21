@@ -33,6 +33,7 @@ from mnexus.engines import (
     MobSFEngine,
     MoxyEngine,
     PlayIntelEngine,
+    RustSuiteEngine,
     VPhoneEngine,
 )
 from mnexus.engines.apktool_engine import attack_surface_from_meta
@@ -66,6 +67,7 @@ class MedusaNexus:
             "burp": BurpEngine(self.config),
             "caido": CaidoEngine(self.config),
             "moxy": MoxyEngine(self.config),
+            "rustsuite": RustSuiteEngine(self.config),
             "frida": FridaEngine(self.config),
             # 'firebase' is the new canonical key (FirebaseIntelEngine);
             # 'playintel' remains as a back-compat alias pointing at the

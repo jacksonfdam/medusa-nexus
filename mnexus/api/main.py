@@ -3129,6 +3129,8 @@ async def get_settings() -> dict[str, Any]:
             "burp_has_api_key": bool(cfg.burp_api_key),
             "caido_url": cfg.caido_url,
             "caido_has_api_key": bool(cfg.caido_api_key),
+            "rustsuite_url": cfg.rustsuite_url,
+            "rustsuite_has_token": bool(cfg.rustsuite_token),
             "proxy_flavor": cfg.proxy_flavor,
         },
         "workspace": str(cfg.workspace),

@@ -27,7 +27,7 @@
 | ---- | ---- |
 | [Getting started](docs-site/content/getting-started/index.mdx) — install, requirements, env vars, first scan, 60-second tour | First-day setup. |
 | [Workflows](docs-site/content/workflows/index.mdx) — Android static, iOS, dynamic Frida, Memory Inspector, PlayIntel, diff, **chain detection**, **proactive attack engine**, **library attribution**, pipelines, **CI/CD**, reporting | "I want to do X" — analyst stories. |
-| [Integrations](docs-site/content/integrations/index.mdx) — Burp, Caido, Moxy, super-tart-vphone, MCP | Per-tool wiring + auth + pitfalls. |
+| [Integrations](docs-site/content/integrations/index.mdx) — Burp, Caido, Moxy, Rust Suite, super-tart-vphone, MCP | Per-tool wiring + auth + pitfalls. |
 | [Reference](docs-site/content/reference/index.mdx) — architecture, env vars, CLI, REPL, HTTP API (136+ endpoints) | The matrix when you need a flag or a route. |
 
 All markdown lives in [`docs-site/content/`](docs-site/content/) so an AI assistant reading the repo sees byte-identical content as this site.
@@ -114,7 +114,7 @@ Walkthrough in [`docs-site/content/workflows/agent-assessments.mdx`](docs-site/c
 - **macOS**: [Homebrew](https://brew.sh).
 - **Debian / Ubuntu**: `apt-get` available (the script uses `sudo apt-get` for `adb` / `apktool`).
 - **Docker** (optional, for MobSF).
-- **Burp Suite** Professional (optional; closed-source, install manually).
+- **Burp Suite** Professional (optional; closed-source, install manually) — or [**Rust Suite**](https://github.com/BobongKu/rust-suite), the free native alternative.
 - An **Android device or emulator** with USB debugging, plus `frida-server` or a Stheno-patched APK (the script can push `frida-server` for you).
 
 ## Quick start
@@ -162,6 +162,7 @@ Idempotent — safe to re-run. `NO_COLOR=1 ./scripts/setup.sh` kills ANSI output
 | `--burp` | verify Burp Pro REST API + write `MNEXUS_BURP_URL` / `_API_KEY` to env |
 | `--burp-rest-api` | install `vmware-archive/burp-rest-api` (jar + `run.sh` wrapper) |
 | `--moxy` | start [Moxy](https://github.com/matank001/Moxy) in Docker, extract the mitmproxy CA, push it to the connected device via `adb`, write `MNEXUS_MOXY_*` to env. Details in [`docs-site/content/integrations/moxy.mdx`](docs-site/content/integrations/moxy.mdx). |
+| `--rustsuite` | verify [Rust Suite](https://github.com/BobongKu/rust-suite)'s MCP server + write `MNEXUS_RUSTSUITE_URL` / `_TOKEN` to env. Details in [`docs-site/content/integrations/rustsuite.mdx`](docs-site/content/integrations/rustsuite.mdx). |
 | `--ios-tools` | install **bagbak + ldid + frida-ios-dump** in one shot. Idempotent; reports per-tool success at the end. Details in [`docs-site/content/workflows/ios.mdx`](docs-site/content/workflows/ios.mdx). |
 | `--doctor` | only run `mnexus doctor` |
 | `--help` | print usage |
@@ -301,6 +302,19 @@ mnexus doctor                    # moxy row should flip to OK
 
 Device-side setup, common pitfalls (Network Security Config, certificate pinning, the intercept-mode "No response available" trap), and the diagnosis
 tree are all in [`docs-site/content/integrations/moxy.mdx`](docs-site/content/integrations/moxy.mdx).
+
+### Alternative to Burp: Rust Suite (native, open source)
+
+[Rust Suite](https://github.com/BobongKu/rust-suite) is a Rust + Tauri intercepting-proxy workbench (HTTP/2, WebSocket, raw TCP, repeater, intruder, system-wide TUN capture) for macOS, Windows and Linux: Burp's workflow with no JVM and no licence. It has no REST API, so Nexus reads its captures over its **read-only MCP server**.
+
+```bash
+# Rust Suite → AI → MCP & Skills: start the server, copy the token
+RUSTSUITE_TOKEN=<token> ./scripts/setup.sh --rustsuite
+export MNEXUS_PROXY_FLAVOR=rustsuite
+source ~/.mnexus/env.sh && mnexus doctor   # rustsuite row should flip to OK
+```
+
+Traffic findings come out tagged `source_engine=rustsuite`. Rust Suite redacts secrets for MCP clients by default (flows carry a `secrets_redacted` flag). Burp's probe-plan replay is not wired to it. Full notes in [`docs-site/content/integrations/rustsuite.mdx`](docs-site/content/integrations/rustsuite.mdx).
 
 ### iOS workflow (decrypt → patch → memory-swap)
 

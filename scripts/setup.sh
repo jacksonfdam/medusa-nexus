@@ -63,6 +63,7 @@ for arg in "$@"; do
         --burp)    MODE="burp" ;;
         --burp-rest-api) MODE="burp-rest-api" ;;
         --moxy)    MODE="moxy" ;;
+        --rustsuite) MODE="rustsuite" ;;
         --ios-tools) MODE="ios-tools" ;;
         --help|-h)
             cat <<'HELP'
@@ -76,6 +77,7 @@ Usage:
   scripts/setup.sh --burp       verify Burp Pro REST API + write MNEXUS_BURP_URL / _API_KEY to env
   scripts/setup.sh --burp-rest-api   install vmware-archive/burp-rest-api (jar + run.sh wrapper)
   scripts/setup.sh --moxy       start Moxy in Docker, extract the mitmproxy CA, push to attached device
+  scripts/setup.sh --rustsuite  verify Rust Suite's MCP server + write MNEXUS_RUSTSUITE_URL / _TOKEN to env
   scripts/setup.sh --ios-tools  install bagbak + ldid + frida-ios-dump (iOS pentesting toolkit)
   scripts/setup.sh --doctor     only run `mnexus doctor`
   scripts/setup.sh --help
@@ -92,6 +94,8 @@ Environment overrides:
   MOXY_UI_PORT       default 5000 (host port mapped to Moxy's web UI)
   MOXY_PROXY_PORT    default 8081 (host port mapped to Moxy's MITM proxy)
   MOXY_PUSH_TO_DEVICE  default 1 — push the CA to /sdcard/Download via adb if a device is attached
+  RUSTSUITE_URL      default http://127.0.0.1:9877 (Rust Suite → AI → MCP & Skills, server must be started)
+  RUSTSUITE_TOKEN    Bearer token shown in Rust Suite → AI → MCP & Skills (prompted silently if unset)
   NO_COLOR=1         disable ANSI output
 HELP
             exit 0
@@ -1071,6 +1075,51 @@ configure_burp() {
     hint "then:       mnexus doctor"
 }
 
+# ─── Rust Suite (BobongKu/rust-suite) — native Burp alternative, read over MCP ───
+# Rust Suite is a desktop app (Tauri), not a daemon: nothing to launch from here.
+# We verify its loopback MCP server answers with the Bearer token and persist the
+# env vars. Read-only on our side — Nexus only calls history lookups.
+configure_rustsuite() {
+    step "configuring Rust Suite (MCP read-only bridge)"
+    printf "  ${C_MUTED}Install the app from ${C_RESET}https://github.com/BobongKu/rust-suite/releases\n"
+    printf "  ${C_MUTED}Then: ${C_CYAN}AI → MCP & Skills${C_MUTED} → start the server, turn on ${C_CYAN}Read-only safety mode${C_RESET}\n\n"
+
+    local url="${RUSTSUITE_URL:-http://127.0.0.1:9877}"
+    local token="${RUSTSUITE_TOKEN:-}"
+
+    if [[ -z "$token" && -t 0 ]]; then
+        read -r -s -p "  Rust Suite MCP token (hidden): " token
+        printf "\n"
+    fi
+    if [[ -z "$token" ]]; then
+        warn "no RUSTSUITE_TOKEN supplied — skipping."
+        hint "re-run:  RUSTSUITE_TOKEN=<token> [RUSTSUITE_URL=<url>] scripts/setup.sh --rustsuite"
+        return 0
+    fi
+
+    write_env_file_base
+
+    # initialize is the cheapest authenticated call the server answers.
+    local code
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+        -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+        -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"medusanexus","version":"1"}}}' \
+        "${url%/}/mcp" 2>/dev/null || echo "000")
+    case "$code" in
+        200)     ok "Rust Suite MCP reachable and authenticated" ;;
+        401|403) warn "Rust Suite rejected the token ($code). Copy it again from AI → MCP & Skills." ;;
+        000)     warn "no response — is Rust Suite open with its MCP server started?" ;;
+        *)       warn "Rust Suite answered $code. Saving values anyway — investigate with 'mnexus doctor'." ;;
+    esac
+
+    upsert_env_var "MNEXUS_RUSTSUITE_URL"   "$url"
+    upsert_env_var "MNEXUS_RUSTSUITE_TOKEN" "$token"
+    ok "wrote MNEXUS_RUSTSUITE_URL + MNEXUS_RUSTSUITE_TOKEN to $MNEXUS_ENV_FILE"
+    hint "optional: MNEXUS_PROXY_FLAVOR=rustsuite  (device proxy → <this host>:8080, CA in ~/.rustsuite/)"
+    hint "re-source:  source $MNEXUS_ENV_FILE"
+    hint "then:       mnexus doctor"
+}
+
 # ─── env file ─────────────────────────────────────────────────────────────
 # Write every base MNEXUS_* var idempotently. Does NOT touch API keys the user
 # (or start_mobsf) has already set.
@@ -1153,6 +1202,10 @@ main() {
             ;;
         moxy)
             start_moxy
+            exit 0
+            ;;
+        rustsuite)
+            configure_rustsuite
             exit 0
             ;;
         ios-tools)

@@ -1,0 +1,121 @@
+---
+title: Rust Suite
+---
+
+import { Callout } from 'nextra/components';
+
+# Rust Suite — the Burp muscle memory, minus the JVM
+
+[Rust Suite](https://github.com/BobongKu/rust-suite) is an open-source (AGPL-3.0)
+native intercepting-proxy workbench for HTTP/1.1, HTTP/2, WebSocket and raw TCP,
+written in Rust + Tauri. Proxy history, Repeater, Intruder, Comparer, Decoder
+and a Target sitemap all live in one desktop app for macOS, Windows and Linux.
+MedusaNexus uses it as a drop-in **alternative to Burp** for traffic capture.
+
+It has no REST API. What it ships instead is a loopback **MCP server**
+(Streamable HTTP, `POST /mcp`, Bearer token). The Nexus `rustsuite` engine
+speaks JSON-RPC to it and calls exactly two read-only tools:
+
+| MCP tool | What Nexus does with it |
+| -------- | ----------------------- |
+| `list_proxy_history` | Pages the captured flows (method, host, URL, status, size, timing, client process). |
+| `get_http_message` | Fetches the raw request and response for each row, so the traffic analyser can judge headers and bodies. |
+
+Nothing is ever pushed, edited or replayed in Rust Suite from Nexus.
+
+<Callout type="warning" emoji="⚠">
+Authorized use only. Rust Suite generates a local root CA for TLS MITM
+(`~/.rustsuite/`). Treat its private key like a credential, and only
+intercept apps and devices you own or have written permission to test.
+</Callout>
+
+---
+
+## One-shot setup
+
+1. Install the app from the [releases page](https://github.com/BobongKu/rust-suite/releases).
+2. In Rust Suite open **AI → MCP & Skills**, start the MCP server and copy the
+   Bearer token. Under **AI → Advanced** keep **Read-only safety mode** on.
+3. Run:
+
+   ```bash
+   ./scripts/setup.sh --rustsuite
+   # or non-interactive:
+   RUSTSUITE_TOKEN=<token> ./scripts/setup.sh --rustsuite
+   ```
+
+   It probes `POST /mcp` (`initialize`) and reports 200 / 401 / connection
+   failure with a specific message, then writes to `~/.mnexus/env.sh`:
+
+   ```sh
+   export MNEXUS_RUSTSUITE_URL=http://127.0.0.1:9877
+   export MNEXUS_RUSTSUITE_TOKEN=…
+   ```
+
+4. Make it the active proxy and verify:
+
+   ```bash
+   export MNEXUS_PROXY_FLAVOR=rustsuite
+   source ~/.mnexus/env.sh
+   mnexus doctor | grep rustsuite
+   # rustsuite  ● OK  v0.4.0  online · 42 flow(s) captured · device → 127.0.0.1:8080
+   ```
+
+## Pointing a device at it
+
+Rust Suite's unified ingress listens on `:8080` (HTTP proxy, SOCKS5 and direct
+TLS on one port). Set the device's Wi-Fi proxy to your Mac's **LAN IP** and that
+port, then install the CA from `~/.rustsuite/` as you would for any other
+MITM proxy. For a physical device, tell Nexus the right address:
+
+```sh
+export MNEXUS_RUSTSUITE_PROXY_HOST=192.168.x.y
+export MNEXUS_RUSTSUITE_PROXY_PORT=8080
+```
+
+On Android 7+ remember the app must trust user CAs (the `user_ca_trust`
+Stheno patch handles that), and pinned apps still need a Frida unpinning
+recipe. Same story as every other proxy.
+
+## Secret redaction (read this before you wonder why a finding is missing)
+
+By default Rust Suite redacts `Authorization`, `Cookie`, `Set-Cookie` and API
+keys in everything it hands to an MCP client. Sensible for LLM hygiene, and
+slightly blinding for Nexus rules that look at cookie flags or token shapes.
+Each flow Nexus pulls carries a `secrets_redacted` flag so you can tell
+"no secret" from "secret you were not shown". On a target you own, switch
+redaction off in **AI → Advanced** for full-fidelity findings.
+
+## Environment
+
+| Variable | Default | Purpose |
+| -------- | ------- | ------- |
+| `MNEXUS_RUSTSUITE_URL` | `http://127.0.0.1:9877` | MCP server base URL. |
+| `MNEXUS_RUSTSUITE_TOKEN` | *(unset)* | MCP Bearer token. |
+| `MNEXUS_RUSTSUITE_PROXY_HOST` | `127.0.0.1` | Host the device should proxy through. |
+| `MNEXUS_RUSTSUITE_PROXY_PORT` | `8080` | Port the device should proxy through. |
+
+## What works, and what does not (yet)
+
+| Capability | Status |
+| ---------- | ------ |
+| Pull captured flows into findings (`cleartext_http`, `jwt_leak_body`, `insecure_cookie`, `api_key_in_url`, `discovered_host`, `5xx_run`) | ✅ tagged `source_engine=rustsuite` |
+| `mnexus doctor` health row | ✅ |
+| Burp-style probe plan / `execute` replay | ❌ Burp only. Rust Suite's replay tools are write-class and Nexus stays read-only here. |
+| `/export` to a Rust Suite format | ❌ Rust Suite has no import format for it. |
+| SPA Network-tab card for Rust Suite flows | Planned |
+
+## Troubleshooting
+
+| Symptom | Fix |
+| ------- | --- |
+| `rustsuite ● MISS  … unreachable` | App closed, or the MCP server is off. It is disabled until you start it in **AI → MCP & Skills**. |
+| `refused the token` | Token rotated. Copy it again and re-run `scripts/setup.sh --rustsuite`. |
+| `answered 404 on /mcp` | Wrong port. Default is `9877`; the proxy ingress on `8080` is not the MCP endpoint. |
+| Online, `0 flow(s)` | Nothing captured in the *open project*. Open the project that holds the capture, or start a temporary one and turn on capture. |
+| Findings never mention cookies | Redaction is on, see above. |
+
+## Source
+
+* Engine: `mnexus/engines/rustsuite_engine.py`
+* Tests: `tests/test_rustsuite_engine.py`
