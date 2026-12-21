@@ -86,11 +86,20 @@ $MNEXUS_HOME (default: ~/.mnexus)
 | `MNEXUS_MOXY_PROXY_PORT` | `8081` | Port the device should point at for Moxy's MITM proxy. |
 | `MNEXUS_MOXY_CA_PATH` | *(unset)* | Path to mitmproxy CA cert extracted from the Moxy container. |
 
+### Rust Suite
+
+| Variable | Default | Purpose |
+| -------- | ------- | ------- |
+| `MNEXUS_RUSTSUITE_URL` | `http://127.0.0.1:9877` | Rust Suite MCP server base URL (loopback; off until you start it in the app). |
+| `MNEXUS_RUSTSUITE_TOKEN` | *(unset)* | MCP Bearer token from *AI → MCP & Skills*. |
+| `MNEXUS_RUSTSUITE_PROXY_HOST` | `127.0.0.1` | Hostname the device should point at (LAN IP for a physical device). |
+| `MNEXUS_RUSTSUITE_PROXY_PORT` | `8080` | Port the device should point at. |
+
 ### Proxy selection
 
 | Variable | Default | Purpose |
 | -------- | ------- | ------- |
-| `MNEXUS_PROXY_FLAVOR` | `burp` | Which intercepting proxy to drive: `burp`, `caido`, or `moxy`. |
+| `MNEXUS_PROXY_FLAVOR` | `burp` | Which intercepting proxy to drive: `burp`, `caido`, `moxy`, or `rustsuite`. |
 
 ### Workspace + DB
 
